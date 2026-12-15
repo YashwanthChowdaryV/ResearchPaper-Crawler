@@ -1,0 +1,16 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+serviceAccount*.json
+firebase-credentials*.json
+*.log
+downloads/
+temp/
+.pytest_cache/
+.mypy_cache/
+.idea/
+.vscode/

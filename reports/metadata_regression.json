@@ -1,0 +1,1436 @@
+[
+    {
+        "file_name": "04869e6cd751bb484f4fc4cf8a74fffab6b109aab8d218bf8f48e8c0520d0706.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\04869e6cd751bb484f4fc4cf8a74fffab6b109aab8d218bf8f48e8c0520d0706.pdf",
+        "title": "Rhythmic Roots: The Adaptive Functions of Vocal Isochrony and Its Role in Human Music and Language Evolution",
+        "doi": "10.31820/pt.34.1.1",
+        "authors": [
+            "Julia V. Grabner",
+            "Anna E. Kempf",
+            "Alma M. N. Nederlof",
+            "Judith M. Varkevisser",
+            "Michelle J. Spierings"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Julia V. Grabner",
+            "Anna E. Kempf",
+            "Alma M. N. Nederlof",
+            "Judith M. Varkevisser",
+            "Michelle J. Spierings"
+        ],
+        "emails": [
+            "julia.victoria.grabner@univie.ac.at"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0009-0006-2512-6322",
+            "0009-0002-2898-9781",
+            "0009-0006-2486-4542",
+            "0000-0001-7706-1520",
+            "0009-0004-7458-7251"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Rhythmic roots",
+            "doi": "10.31820/pt.34.1.1"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "PDF and Crossref titles differ noticeably. The PDF title was retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "and Its Role in Human Music and Language Evolution",
+                "Julia V. Grabner1, Anna E. Kempf 1, Alma M. N. Nederlof 2,",
+                "Judith M. Varkevisser3, and Michelle J. Spierings1,3",
+                "The Netherlands",
+                "Isochrony, or the regular timing of sounds, is a prominent rhythmic feature of human music and can",
+                "also be found in the vocalisations of non-human animals. In the evolution of music and language,",
+                "the capacity for vocal learning is hypothesised to have played a key role, with vocal learning species"
+            ]
+        }
+    },
+    {
+        "file_name": "04fcab4bb8a76e48ea388402e7e4c9086c70ba97cc26139651e340d0190508bb.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\04fcab4bb8a76e48ea388402e7e4c9086c70ba97cc26139651e340d0190508bb.pdf",
+        "title": "breadth and depth of modern comparative psychology. Comparative psychology is now part of a wider interdisciplinary field that studies animal behaviour and cognition, including a range of disciplines ranging from",
+        "doi": null,
+        "authors": [],
+        "authors_pdf": [],
+        "authors_crossref": [],
+        "emails": [],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "article_type_unknown",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": null,
+            "authors": null,
+            "emails": null,
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": false,
+            "method": null,
+            "score": null
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "not_found",
+                "authors": "not_found",
+                "emails": "not_found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Comparative psychology is now part of a wider interdisciplinary field that",
+                "studies animal behaviour and cognition, including a range of disciplines ranging from",
+                "behavioural ecology to philosophy and AI. Within this field, comparative psychology",
+                "has a unique and specific role in considering the psychological processes that govern",
+                "animal behaviour. Thus, its role surpasses non-human animal research because it also",
+                "involves the comparison between human and non-human psychological processes",
+                "and contributes to theory development in psychology.",
+                "specific research topics. In their review paper, Grabner and colleagues summarise",
+                "research on vocal isochrony in different animal species to inform hypotheses about",
+                "its adaptive function. The authors discuss how comparative work on vocal isochrony",
+                "– which refers to sounds that are repeated at regular intervals - can contribute to our",
+                "knowledge on how rhythms in human language and music may have evolved. Next,",
+                "Lane and Clayton introduce the reader to studying cognition in so-called ‘soft-"
+            ]
+        }
+    },
+    {
+        "file_name": "19c59acd4053d0f4ffb5e92af15e3dd4e3d0312d3b81fbd4cf9ceac612e6c612.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\19c59acd4053d0f4ffb5e92af15e3dd4e3d0312d3b81fbd4cf9ceac612e6c612.pdf",
+        "title": "How Does Metacognition Contribute to the Regulation of Learning? An Integrative Approach",
+        "doi": null,
+        "authors": [
+            "of Learning? An Integrative Approach"
+        ],
+        "authors_pdf": [
+            "of Learning? An Integrative Approach"
+        ],
+        "authors_crossref": [],
+        "emails": [
+            "efklides@psy.auth.gr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "article_type_unknown",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": null,
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": false,
+            "method": null,
+            "score": null
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "not_found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "effectiveness of control. Based on the enriched model of metacognition (Efklides, 2008), the facets",
+                "and levels of functioning of metacognition are presented as well as the processes underlying each",
+                "facet at the various levels of metacognition. Review of current research on monitoring (i.e.,",
+                "metacognitive experiences and metacognitive knowledge) suggests that monitoring can be",
+                "inaccurate but factors such as prior knowledge, feedback, and attending to task context and",
+                "response features can increase accuracy. Control, on the other hand, can be triggered by cognition,"
+            ]
+        }
+    },
+    {
+        "file_name": "1bae6c4dfef279367ffaf0b442a5c3f6d1dcecb7f76d4049a347f223c89d17eb.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\1bae6c4dfef279367ffaf0b442a5c3f6d1dcecb7f76d4049a347f223c89d17eb.pdf",
+        "title": "Evidence of Problem-Solving in Lizards Using a Citizen Science Approach",
+        "doi": "10.31820/pt.34.1.8",
+        "authors": [
+            "Sophie Harrower",
+            "Malinda Carpenter"
+        ],
+        "authors_pdf": [
+            "Sophie Harrower",
+            "Malinda Carpenter"
+        ],
+        "authors_crossref": [
+            "Sophie Harrower",
+            "Malinda Carpenter"
+        ],
+        "emails": [],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0003-3983-2034"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": null,
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Experience of problem-solving in lizards using a citizen science approach",
+            "doi": "10.31820/pt.34.1.8"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "not_found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Problem-solving has been widely documented in mammals and birds, but comparatively few studies",
+                "have investigated it in reptiles. Positive findings have been reported in some species, but the abilities",
+                "of many others remain unexplored. Citizen science approaches may be particularly useful for the",
+                "study of reptile problem-solving (and cognition more broadly) as they could allow access to a range",
+                "of previously untested species without straining resources. Here, we investigated the problem-",
+                "solving capabilities of 18 pet lizards of five previously untested species via video calls with their",
+                "owners in their home environment. Six of the lizards (3 bearded dragons, 2 starred agamas and 1"
+            ]
+        }
+    },
+    {
+        "file_name": "1c4ec3058910ed072d2be8619d2e73b0786e58bf31cd523ade02fc22daec7cec.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\1c4ec3058910ed072d2be8619d2e73b0786e58bf31cd523ade02fc22daec7cec.pdf",
+        "title": "Pristranost u citiranju literature u komparativnoj psihologiji: primjer istraživanja o fizičkoj kogniciji životinja objavljenih između 1994. i 2019. godine",
+        "doi": "10.31820/pt.35.2.2",
+        "authors": [
+            "Ljerka Ostojić"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Ljerka Ostojić"
+        ],
+        "emails": [
+            "lj.ostojic@uniri.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0002-8008-1773"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Pristranost u citiranju literature u komparativnoj psihologiji",
+            "doi": "10.31820/pt.35.2.2"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "PDF and Crossref titles differ noticeably. The PDF title was retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "psihologiji: primjer istraživanja o fizičkoj kogniciji",
+                "životinja objavljenih između 1994. i 2019. godine",
+                "Ljerka Ostojić1, 2, 3",
+                "Pristranost u citiranju literature ponajprije se odnosi na tendenciju citiranja pozitivnih i jasnih",
+                "empirijskih rezultata i tvrdnji naspram onih negativnih i nejasnih. Iako je taj tip pristranosti opisan",
+                "za različite literature, postoje pokazatelji koji ukazuju i na razlike u stupnju pristranosti među raznim"
+            ]
+        }
+    },
+    {
+        "file_name": "401feb32f47244341e349ef2b716efcf7090762e29bbac12e4108d08f0382c2a.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\401feb32f47244341e349ef2b716efcf7090762e29bbac12e4108d08f0382c2a.pdf",
+        "title": "Kritički osvrt na konceptualne i metodološke probleme u istraživanjima evolucije socijalne kognicije na primjeru kooperativnoga rješavanja problema",
+        "doi": "10.31820/pt.29.3.7",
+        "authors": [
+            "Ljerka Ostojić"
+        ],
+        "authors_pdf": [
+            "Ljerka Ostojić"
+        ],
+        "authors_crossref": [
+            "Ljerka Ostojić"
+        ],
+        "emails": [
+            "ljerka.ostojic@igdore.org"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Kritički osvrt na konceptualne i metodološke probleme u istraživanjima evolucije socijalne kognicije na primjeru kooperativnoga rješavanja problema",
+            "doi": "10.31820/pt.29.3.7"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "istraživanjima evolucije socijalne kognicije na primjeru",
+                "kooperativnoga rješavanja problema",
+                "Rijeka, Hrvatska",
+                "Jedno je od glavnih istraživačkih područja u socijalnoj kogniciji životinja kooperativno rješavanje",
+                "problema, tj. kognicija kod međusobne suradnje životinja. Smatra se da je socijalna kognicija",
+                "evoluirala zbog zahtjeva koje donosi život u grupama i često se drži adaptacijom za takav život.",
+                "Analiza socijalnoga učenja, drugoga istraživačkog područja unutar socijalne kognicije, pokazala"
+            ]
+        }
+    },
+    {
+        "file_name": "468e541d9a6037887a8885273b6ba11632a91f126038b122b25da62aabd233e8.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\468e541d9a6037887a8885273b6ba11632a91f126038b122b25da62aabd233e8.pdf",
+        "title": "Uloga utjelovljenja u razumijevanju pojmova",
+        "doi": "10.31820/pt.30.2.12",
+        "authors": [
+            "Mia Šetić Beg"
+        ],
+        "authors_pdf": [
+            "Mia Šetić Beg"
+        ],
+        "authors_crossref": [
+            "Mia Šetić Beg"
+        ],
+        "emails": [
+            "mia.setic@unicath.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Uloga utjelovljenja u razumijevanju pojmova",
+            "doi": "10.31820/pt.30.2.12"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Jedno je od središnjih pitanja kognitivne znanosti kako su pojmovi reprezentirani u ljudskome umu.",
+                "Klasični je odgovor na to pitanje pretpostavka o odvojenome semantičkome modulu u kojemu je",
+                "znanje pohranjeno putem apstraktnih simboličkih reprezentacija. Tako opisan semantički modul",
+                "odvojen je od drugih sustava kao što su moduli za percepciju i motoriku. U posljednjih dvadesetak",
+                "godina intenzivno se istražuje i razvija alternativni pristup poznat pod nazivom utjelovljena ili",
+                "utemeljena spoznaja koji polazi od pretpostavke da je pojmovno znanje u stalnoj interakciji s",
+                "percepcijom i motorikom, odnosno da je ukorijenjeno u njima putem mehanizma perceptivne",
+                "simulacije. Cilj je ovoga rada dati pregled različitih teorijskih perspektiva na utjelovljenu spoznaju"
+            ]
+        }
+    },
+    {
+        "file_name": "469d33b6f29db57f5f018e56b4395f8c5d81b8c3b3dda3207d48211f76a6c1e9.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\469d33b6f29db57f5f018e56b4395f8c5d81b8c3b3dda3207d48211f76a6c1e9.pdf",
+        "title": "Towards an Integrated Study of Camouflage and Cognition in Cephalopods",
+        "doi": "10.31820/pt.34.1.2",
+        "authors": [
+            "Willa M. Lane",
+            "Nicola S. Clayton"
+        ],
+        "authors_pdf": [
+            "Willa M. Lane",
+            "Nicola S. Clayton"
+        ],
+        "authors_crossref": [
+            "Willa M. Lane",
+            "Nicola S. Clayton"
+        ],
+        "emails": [
+            "wl442@cam.ac.uk",
+            "nsc22@cam.ac.uk"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0002-1784-3501",
+            "0000-0003-1835-423X"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Towards an integrated study of camouflage and cognition in cephalopods",
+            "doi": "10.31820/pt.34.1.2"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "and Cognition in Cephalopods",
+                "The coleoid cephalopods (i.e., octopus, squid, and cuttlefish) are notable for their complex cognition",
+                "and dynamic camouflage, but the two processes have rarely been considered in conjunction. Here,",
+                "we argue that camouflage and cognition likely coevolved and should therefore be studied as linked",
+                "processes, which we term the “camocognitive hypothesis”. We suggest that camouflage serves as a",
+                "“self-report” measure of a cephalopod’s subjective inner world, and is therefore a critical innate tool",
+                "for studying complex cognition in cephalopods. We draw a comparison between camouflage in",
+                "cephalopods and food caching in corvids, suggesting that camouflaging cephalopods may “cache”"
+            ]
+        }
+    },
+    {
+        "file_name": "6ab4b32e99b084a99634e8f14418a863a9365a6a253c6f9a8e889e221b358239.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\6ab4b32e99b084a99634e8f14418a863a9365a6a253c6f9a8e889e221b358239.pdf",
+        "title": "Pregled teorija i istraživanja o ulozi silaznih putova u vidnoj percepciji",
+        "doi": "10.31820/pt.33.2.5",
+        "authors": [
+            "Mateja Marić"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Mateja Marić"
+        ],
+        "emails": [
+            "mmaric2@ffos.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0002-9130-2463"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Pregled teorija i istraživanja o ulozi silaznih putova u vidnoj percepciji",
+            "doi": "10.31820/pt.33.2.5"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "silaznih putova u vidnoj percepciji",
+                "Mateja Marić1, 2",
+                "2 Strojarska tehnička škola Osijek, Osijek, Hrvatska",
+                "Kortikalni centri za vidnu percepciju međusobno su povezani spletom uzlaznih i silaznih veza. Dok",
+                "je uloga uzlaznih putova dobro istražena, uloga silaznih putova nije u potpunosti jasna. Cilj je ovoga",
+                "preglednog rada opisati recentne neurodinamičke modele vidne percepcije koji silaznim kortikalnim",
+                "putovima pripisuju različite funkcije te evaluirati njihovu relativnu uspješnost u objašnjavanju i",
+                "integraciji neuroznanstvenih i psiholoških nalaza o interakciji između percepcije i kognicije. U"
+            ]
+        }
+    },
+    {
+        "file_name": "72fe737536148178fe5724150bafe6e586716512a8062e31f106a98dbd5a0d83.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\72fe737536148178fe5724150bafe6e586716512a8062e31f106a98dbd5a0d83.pdf",
+        "title": "Croatian Adaptation of the Revised Reading the Mind in the Eyes Test (RMET)",
+        "doi": "10.31820/pt.28.2.8",
+        "authors": [
+            "Marina Kotrla Topić"
+        ],
+        "authors_pdf": [
+            "Marina Kotrla Topić"
+        ],
+        "authors_crossref": [
+            "Marina Kotrla Topić",
+            "Marina Perković Kovačević"
+        ],
+        "emails": [
+            "marina.kotrla.topic@pilar.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "1516-4446-2013-1162"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Croatian Adaptation of the Revised Reading the Mind in the Eyes Test (RMET)",
+            "doi": "10.31820/pt.28.2.8"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Crossref author list did not sufficiently match the PDF author list; PDF values were retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "the Mind in the Eyes Test (RMET)",
+                "The aim of this research was to translate and adapt the revised version of the \"Reading the mind in",
+                "the eyes test\" (Baron-Cohen et al., 2001) to the Croatian language, and to provide preliminary data",
+                "on its reliability, factor structure and convergent validity in a healthy population of Croatian students."
+            ]
+        }
+    },
+    {
+        "file_name": "8b09b1416f7a207a710c8931c97893b081f5739b90adac33d07c2df7fd809f3c.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\8b09b1416f7a207a710c8931c97893b081f5739b90adac33d07c2df7fd809f3c.pdf",
+        "title": "Are Bonobos Anxious When Others Are Ignorant of a Threat? Using an Affect Measure to Assess Theory-of-Mind Abilities in Bonobos",
+        "doi": "10.31820/pt.34.1.7",
+        "authors": [
+            "Conservation Initiative",
+            "Des Moines"
+        ],
+        "authors_pdf": [
+            "Conservation Initiative",
+            "Des Moines"
+        ],
+        "authors_crossref": [
+            "Robert Lurz",
+            "Steven Samuel",
+            "Jonathan Mshvelidze",
+            "Abbey Cherry",
+            "Jaida Dent",
+            "Jordy Garcia",
+            "Angelina Lambros",
+            "Amanda Epping",
+            "Jared Taglialatela"
+        ],
+        "emails": [
+            "rlurz@brooklyn.cuny.edu"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0001-6803-343X",
+            "0000-0001-7776-7427",
+            "0000-0003-2892-1357"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Are bonobos anxious when others are ignorant of a threat? Using an affect measure to assess Theory-of-Mind abilities in bonobos",
+            "doi": "10.31820/pt.34.1.7"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Crossref author list did not sufficiently match the PDF author list; PDF values were retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Robert Lurz1, Steven Samuel2, Jonathan Mshvelidze3, Abbey Cherry3, Jaida Dent3,",
+                "Jordy Garcia3, Angelina Lambros3, Amanda Epping4, and Jared Taglialatela4,5",
+                "and Organismal Biology, GA, USA"
+            ]
+        }
+    },
+    {
+        "file_name": "91543325f1c84a3a1be4518bcb73198ca3bceb0e8e2839144690856bfec06c95.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\91543325f1c84a3a1be4518bcb73198ca3bceb0e8e2839144690856bfec06c95.pdf",
+        "title": "Psihološki aspekti temperature boje svjetlosti",
+        "doi": "10.31820/pt.34.3.6",
+        "authors": [
+            "Željko Jeremić i Dragutin Ivanec"
+        ],
+        "authors_pdf": [
+            "Željko Jeremić i Dragutin Ivanec"
+        ],
+        "authors_crossref": [
+            "Željko Jeremić",
+            "Dragutin Ivanec"
+        ],
+        "emails": [
+            "zjeremic@m.ffzg.hr",
+            "zeljko.jeremic@gmail.com"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0009-0000-7703-0257",
+            "0000-0002-3051-3208"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Psihološki aspekti temperature boje svjetlosti",
+            "doi": "10.31820/pt.34.3.6"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Crossref author list did not sufficiently match the PDF author list; PDF values were retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "boje svjetlosti",
+                "Svjetlost kao osnovni element života na Zemlji odlikuje se višestrukim fizikalnim obilježjima koja",
+                "imaju važan učinak i na ljudsku percepciju, zdravlje i svakodnevno funkcioniranje. Fizikalna",
+                "svojstva svjetlosti poput valne duljine i intenziteta temeljne su značajke koje određuju njezinu",
+                "interakciju s vidnim sustavom. Dodatno, temperatura boje svjetlosti, iako nije osnovno svojstvo u",
+                "psihofiziologiji percepcije, relevantno je fizikalno obilježje koje se često koristi za opisivanje",
+                "kvalitativnih aspekata svjetlosnih izvora, posebice onih umjetnih. Cilj je ovoga rada prikazati"
+            ]
+        }
+    },
+    {
+        "file_name": "9ac5e3851b8d5dd1c93ebd51770d2f56bfebb677d98789bb600c9c66c4c0bdce.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\9ac5e3851b8d5dd1c93ebd51770d2f56bfebb677d98789bb600c9c66c4c0bdce.pdf",
+        "title": "Interakcija između predznaka i pariteta pri obradi jednoznamenkastih brojeva",
+        "doi": "10.31820/pt.30.2.10",
+        "authors": [
+            "Vanja Topić",
+            "Mia Šetić Beg",
+            "Dražen Domijan"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Vanja Topić",
+            "Mia Šetić Beg",
+            "Dražen Domijan"
+        ],
+        "emails": [
+            "drazen.domijan@uniri.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Interakcija između predznaka i pariteta pri obradi jednoznamenkastih brojeva",
+            "doi": "10.31820/pt.30.2.10"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "obradi jednoznamenkastih brojeva",
+                "Vanja Topić1, Mia Šetić Beg2 i Dražen Domijan3",
+                "Razumijevanje apstraktnih pojmova predstavlja važan izazov za teorijski okvir utemeljene",
+                "kognicije. Jedna je mogućnost da se apstraktni pojmovi utemeljuju u afektivnim stanjima. U",
+                "ovome smo radu ispitali hipotezu povezuje li se apstraktni matematički pojam parnosti broja",
+                "(par – nepar) s pozitivnim i negativnim afektivnim tonom koji je indirektno naznačen",
+                "predznakom plus i minus. U prvome su eksperimentu ispitanici odgovarali na pitanje je li"
+            ]
+        }
+    },
+    {
+        "file_name": "a5618be12932a7ce69c7360bbaa7f34d3e7aee67396fc604ec7f69dad0971cf3.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\a5618be12932a7ce69c7360bbaa7f34d3e7aee67396fc604ec7f69dad0971cf3.pdf",
+        "title": "Teorija uma: pregled suvremenih empirijskih rezultata i glavnih teorijskih objašnjenja",
+        "doi": "10.31820/pt.32.3.12",
+        "authors": [
+            "Edward William Legg"
+        ],
+        "authors_pdf": [
+            "Edward William Legg"
+        ],
+        "authors_crossref": [
+            "Edward William Legg"
+        ],
+        "emails": [
+            "edward.legg@uniri.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0003-0353-7105"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Teorija uma: pregled suvremenih empirijskih rezultata i glavnih teorijskih objašnjenja",
+            "doi": "10.31820/pt.32.3.12"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "rezultata i glavnih teorijskih objašnjenja",
+                "Teorija uma je sposobnost pripisivanja mentalnih stanja drugima. Do prije otprilike 20 godina",
+                "empirijska istraživanja upućivala su na to da je teorija uma kognitivno zahtjevna sposobnost koja se",
+                "razvija oko četvrte godine života. Međutim, sve veći broj istraživanja koja koriste zadatke koji ne",
+                "zahtijevaju verbalne odgovore upućuje na to da sposobnost koja nalikuje na teoriju uma postoji i",
+                "predstavit će tri glavna tipa teorija koje pokušavaju objasniti te novije empirijske rezultate i raspraviti",
+                "o njima. Nadalje, u radu će biti istaknuti empirijski nalazi koji idu u prilog svakoj od tih teorija ili je"
+            ]
+        }
+    },
+    {
+        "file_name": "ad26934e6b9ab988c498fe7a99695fd570dff4259890de920a34f00fed4e9051.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\ad26934e6b9ab988c498fe7a99695fd570dff4259890de920a34f00fed4e9051.pdf",
+        "title": "reasoning, a study of metacognitive processes of monitoring and control involved in thinking and complex cognition. Meta-reasoning is a novel field of research that stands at the intersection between the two well-established areas of cognitive",
+        "doi": null,
+        "authors": [],
+        "authors_pdf": [],
+        "authors_crossref": [],
+        "emails": [],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "article_type_unknown",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": null,
+            "authors": null,
+            "emails": null,
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": false,
+            "method": null,
+            "score": null
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "not_found",
+                "authors": "not_found",
+                "emails": "not_found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "thinking and complex cognition. Meta-reasoning is a novel field of research that",
+                "stands at the intersection between the two well-established areas of cognitive",
+                "psychology: psychology of thinking and metacognition.",
+                "Psychology of thinking and metacognition have developed in the last few decades",
+                "quite independently, with only sporadic attempts of crossing borders between the",
+                "fields. However, this changed recently. Within the psychology of thinking, the focus",
+                "of the research has shifted from normative accuracy of human thinking towards more",
+                "fine-grained analyses of cognitive processing involved in reasoning, judgment,",
+                "decision making and problem-solving. On the other hand, there is a growing",
+                "awareness that metacognitive processes of monitoring and control play a pivotal role",
+                "in many cognitive domains, not only in memory and in reading comprehension, the",
+                "two domains that have been extensively studied within the metacognitive framework.",
+                "The research on meta-reasoning processes is in the early stages, with many questions",
+                "still unanswered. However, the work done so far has important implications for both"
+            ]
+        }
+    },
+    {
+        "file_name": "b2b8419d38b0de73dd2aab3b18725f87c11b597b573d113b686485bc412cbe51.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\b2b8419d38b0de73dd2aab3b18725f87c11b597b573d113b686485bc412cbe51.pdf",
+        "title": "Povezanost doživljaja roditeljske kompetentnosti i emocionalne izražajnosti s intenzitetom roditeljskog stresa majki",
+        "doi": null,
+        "authors": [
+            "Eva Anđela Delale"
+        ],
+        "authors_pdf": [
+            "Eva Anđela Delale"
+        ],
+        "authors_crossref": [],
+        "emails": [
+            "andelale@yahoo.com"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "article_type_unknown",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": null,
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": false,
+            "method": null,
+            "score": null
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "not_found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "emocionalne izražajnosti s intenzitetom",
+                "roditeljskog stresa majki",
+                "Brojna su istraživanja emocionalne izražajnosti i kompetentnosti roditelja vezana uz ishode",
+                "po djecu te socijalnu i emocionalnu kompetentnost djece, no rijetka povezuju emocionalnu",
+                "izražajnost i procjenu kompetentnosti majki s njihovim doživljajem roditeljskog stresa. Cilj je",
+                "ovog istraživanja utvrditi doprinos samoprocjena roditeljske kompetentnosti i emocionalne",
+                "izražajnosti majki u objašnjenju intenziteta roditeljskog stresa majki šestogodišnjaka te ispitati"
+            ]
+        }
+    },
+    {
+        "file_name": "ba3194d362ca6477e7b0fc072ec838fa0b079ba33e2eee4dad600bfa13f2b043.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\ba3194d362ca6477e7b0fc072ec838fa0b079ba33e2eee4dad600bfa13f2b043.pdf",
+        "title": "Relationship between Self-Reported Symptoms of Fatigue and Cognitive Performance: Switch Cost as a Sensitive Indicator of Fatigue",
+        "doi": "10.31820/pt.29.2.1",
+        "authors": [
+            "Marek Nieznański",
+            "Henryk Gasiul",
+            "Włodzimierz Strus",
+            "Michał Obidziński"
+        ],
+        "authors_pdf": [
+            "Marek Nieznański",
+            "Henryk Gasiul",
+            "Włodzimierz Strus",
+            "Michał Obidziński"
+        ],
+        "authors_crossref": [
+            "Marek Nieznański",
+            "Tomasz Rowiński",
+            "Zdzisław Kobos",
+            "Michał Obidziński",
+            "Włodzimierz Strus",
+            "Henryk Gasiul"
+        ],
+        "emails": [
+            "mnieznanski@wp.pl"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Relationship between Self-Reported Symptoms of Fatigue and Cognitive Performance",
+            "doi": "10.31820/pt.29.2.1"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Crossref author list did not sufficiently match the PDF author list; PDF values were retained.",
+                "PDF and Crossref titles differ noticeably. The PDF title was retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "In two correlational studies, we investigated the relationship between symptoms of mental fatigue",
+                "connected with the ordinary daily activity of undergraduate students and the performance level in",
+                "tasks engaging executive and attentional processes. We found that mild or moderate levels of fatigue"
+            ]
+        }
+    },
+    {
+        "file_name": "ceddb577dd161538833f4e7ed23e2ae419255d3ecdd25410bacc611c0331f8d6.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\ceddb577dd161538833f4e7ed23e2ae419255d3ecdd25410bacc611c0331f8d6.pdf",
+        "title": "Kognitivna obrada sintaktički dvosmislenih konstrukcija: Uvidi iz obrade konstrukcija s globalno dvosmislenim odnosnim rečenicama",
+        "doi": "10.31820/pt.30.3.2",
+        "authors": [
+            "Marko Vladisavljević",
+            "Ksenija Bogetić"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Marko Vladisavljević",
+            "Ksenija Bogetić"
+        ],
+        "emails": [
+            "marko.vladisavljvic@gmail.com"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Kognitivna obrada sintaktički dvosmislenih konstrukcija",
+            "doi": "10.31820/pt.30.3.2"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "PDF and Crossref titles differ noticeably. The PDF title was retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Uvidi iz obrade konstrukcija s globalno dvosmislenim",
+                "odnosnim rečenicama",
+                "Marko Vladisavljević1 i Ksenija Bogetić2",
+                "2 ZRC, Slovenska akademija znanosti i umjetnosti, Ljubljana, Slovenija",
+                "U psiholingvistici i kognitivnoj lingvistici mehanizmi obrade dvosmislenih jezičnih konstrukcija",
+                "privlače pažnju jer njihovo razumijevanje može mnogo toga reći o fundamentalnim procesima",
+                "razumijevanja jezika – povezivanju pojmova u jednu koherentnu reprezentaciju. U širokome spektru"
+            ]
+        }
+    },
+    {
+        "file_name": "e5645311e385c76082f334007f522ffbd152015e268836af7a5107f2af84da4c.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\e5645311e385c76082f334007f522ffbd152015e268836af7a5107f2af84da4c.pdf",
+        "title": "Povezanost prihvaćanja psiholoških miskoncepcija s metakognitivnim procjenama, obrazovanjem, kognitivnim stilom i paranormalnim vjerovanjima",
+        "doi": "10.31820/pt.34.3.2",
+        "authors": [
+            "Igor Bajšanski",
+            "Valnea Žauhar",
+            "Pavle Valerjev"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Igor Bajšanski",
+            "Valnea Žauhar",
+            "Pavle Valerjev"
+        ],
+        "emails": [
+            "sibajsan@ffri.uniri.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0002-3228-9422",
+            "0000-0003-4892-0650",
+            "0000-0002-6138-2650"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Povezanost prihvaćanja psiholoških miskoncepcija s metakognitivnim procjenama, obrazovanjem, kognitivnim stilom i paranormalnim vjerovanjima",
+            "doi": "10.31820/pt.34.3.2"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "metakognitivnim procjenama, obrazovanjem,",
+                "kognitivnim stilom i paranormalnim vjerovanjima",
+                "Igor Bajšanski1, Valnea Žauhar1 i Pavle Valerjev2",
+                "Psihološke su miskoncepcije pogrešna vjerovanja o specifičnim obilježjima psiholoških fenomena",
+                "i ponašanja, kao što su vjerovanja da ljudi koriste samo 10 % mozga ili da osoba sa shizofrenijom",
+                "ima podijeljenu ličnost. Cilj je istraživanja bio ispitati razlike u stupnju prihvaćanja miskoncepcija",
+                "između studenata prve godine prijediplomskoga studija psihologije i studenata diplomskoga studija"
+            ]
+        }
+    },
+    {
+        "file_name": "e67a68392705cd49e5a252451c23b11d48c8689ed36d5efaadfdb55b7bb519ce.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\e67a68392705cd49e5a252451c23b11d48c8689ed36d5efaadfdb55b7bb519ce.pdf",
+        "title": "The Impact of Clothing Colour on Impression Formation and Judgment",
+        "doi": "10.31820/pt.31.1.8",
+        "authors": [
+            "Sylwia Zegar",
+            "Aleksandra Czarnota",
+            "Aleksandra Sepielak",
+            "Paweł Strojny"
+        ],
+        "authors_pdf": [
+            "Sylwia Zegar",
+            "Aleksandra Czarnota",
+            "Aleksandra Sepielak",
+            "Paweł Strojny"
+        ],
+        "authors_crossref": [
+            "Sylwia Zegar",
+            "Aleksandra Czarnota",
+            "Aleksandra Sepielak",
+            "Paweł Strojny"
+        ],
+        "emails": [
+            "p.strojny@uj.edu.pl"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf+crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Black or White? The Impact of Clothing Color on Impression Formation and Judgment",
+            "doi": "10.31820/pt.31.1.8"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Contemporary social psychology must take into account the rapid increase in the availability of",
+                "virtual environments for social interaction. In two experiments, we aimed to advance the knowledge",
+                "of how the colour of clothing influences the assessment of aggressiveness and guilt of a suspect. In",
+                "addition to replicating the classic effect, we have attempted to verify it in a virtual environment.",
+                "Study 1 has been conducted on a sample of 144 people. Firstly, the participants were informed that",
+                "they would be exposed to a mug shot of a woman taken into police custody. Later, they received"
+            ]
+        }
+    },
+    {
+        "file_name": "e8ed8032fd544de48cf5ec3eb0636fe793a0543963bb0ccda0b0e5339dd7710d.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\e8ed8032fd544de48cf5ec3eb0636fe793a0543963bb0ccda0b0e5339dd7710d.pdf",
+        "title": "Racionalnost i (svjetonazorska) polarizacija uvjerenja",
+        "doi": "10.31820/pt.33.2.8",
+        "authors": [
+            "Marina Maglić",
+            "Andrea Vranić"
+        ],
+        "authors_pdf": [],
+        "authors_crossref": [
+            "Marina Maglić",
+            "Andrea Vranić"
+        ],
+        "emails": [
+            "avranic@ffzg.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [
+            "0000-0002-6851-4601",
+            "0000-0002-4235-8014"
+        ],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "crossref",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": "pdf"
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "Racionalnost i (svjetonazorska) polarizacija uvjerenja",
+            "doi": "10.31820/pt.33.2.8"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "found"
+            },
+            "warnings": [
+                "PDF byline was not confidently detected; author names were supplied by Crossref.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "Marina Maglić1 i Andrea Vranić2",
+                "U svijetu preplavljenome informacijama naša je sposobnost racionalnoga razmišljanja često na",
+                "kušnji. U ovome radu donosimo teorijski i istraživački pregled literature koja pojašnjava kada nam",
+                "i zašto uvjerenja ponekad divergiraju od empirijski provjerenih spoznaja i činjenica, posebno u",
+                "kontekstu svjetonazorske polarizacije. Polazeći od okvira dvoprocesnih teorija za razumijevanje",
+                "individualnih razlika u racionalnosti, razmatramo dvije teze o ulozi analitičkoga rezoniranja u",
+                "(ne)prihvaćanju epistemički utemeljenih dokaza i činjenica podložnih svjetonazorskoj polarizaciji."
+            ]
+        }
+    },
+    {
+        "file_name": "fafaa6a9b2c2290140600fe665f91232507275e8dc84587a3ab9ba85b7d48eb8.pdf",
+        "file_path": "C:\\ojs_academic_crawler\\data\\pdfs\\fafaa6a9b2c2290140600fe665f91232507275e8dc84587a3ab9ba85b7d48eb8.pdf",
+        "title": "Mogu li kognicija i emocije utjecati na vid?",
+        "doi": "10.3758/s13423-016-1048-z",
+        "authors": [
+            "Mateja Marić i Dražen Domijan"
+        ],
+        "authors_pdf": [
+            "Mateja Marić i Dražen Domijan"
+        ],
+        "authors_crossref": [
+            "Lewis J. Baker",
+            "Daniel T. Levin"
+        ],
+        "emails": [
+            "mmaric2@ffos.hr"
+        ],
+        "corresponding_author": null,
+        "corresponding_email": null,
+        "orcid_ids": [],
+        "document_type": "journal_article",
+        "metadata_sources": {
+            "title": "pdf",
+            "doi": "pdf",
+            "authors": "pdf",
+            "emails": "pdf",
+            "corresponding_author": null,
+            "corresponding_email": null,
+            "orcid_ids": null
+        },
+        "crossref_match": {
+            "matched": true,
+            "method": "exact_doi",
+            "score": 1.0,
+            "title": "The Face-Race Lightness Illusion Is Not Driven by Low-level Stimulus Properties: An Empirical Reply to Firestone and Scholl (2014)",
+            "doi": "10.3758/s13423-016-1048-z"
+        },
+        "validation": {
+            "status": "needs_review",
+            "field_status": {
+                "title": "found",
+                "doi": "found",
+                "authors": "found",
+                "emails": "found",
+                "corresponding_author": "not_found",
+                "corresponding_email": "not_found",
+                "orcid_ids": "not_found"
+            },
+            "warnings": [
+                "Crossref author list did not sufficiently match the PDF author list; PDF values were retained.",
+                "PDF and Crossref titles differ noticeably. The PDF title was retained.",
+                "Possible byline text was found but could not be confidently identified as author names."
+            ],
+            "suspicious_author_candidates": [
+                "U radu su prikazani teorijski argumenti i empirijske potvrde za ideju i protiv ideje da kognitivni",
+                "procesi (mišljenje, rezoniranje, očekivanje i vjerovanje) ili emocije i motivacija mogu izravno",
+                "utjecati na i mijenjati sadržaj vida. Prema hipotezi o modularnosti uma i Marrovoj računalnoj teoriji",
+                "vid je informacijski zatvoren modul s fiksnom, urođenom arhitekturom. Ona se temelji na",
+                "specifičnim načelima koja su bitno drugačija od općega kognitivnog funkcioniranja. Vid mora biti",
+                "kognitivno inpenetrabilan zato jer mora stvoriti točnu mentalnu reprezentaciju vanjskog svijeta i",
+                "time omogućiti jedinki uspješno snalaženje u njemu. Suprotno tome, prema modelu prediktivnog",
+                "kodiranja, kao suvremenog oblika zagovaranja penetrabilnosti vida, mozak stalno generira"
+            ]
+        }
+    }
+]
