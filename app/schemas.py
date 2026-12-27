@@ -37,3 +37,4 @@ class PublisherCrawlRequest(BaseModel):
     max_pdfs: int | None = Field(default=5, ge=1, le=500)
     download_pdfs: bool = True
     persist_to_firestore: bool = True
+    enable_public_api_fallback: bool = True

@@ -153,50 +153,97 @@ def get_crawl_job(job_id: str):
 
 
 @app.post("/api/v1/crawl/publisher")
-async def crawl_publisher(request: PublisherCrawlRequest):
-    """Multi-publisher crawl route isolated from existing OJS behavior."""
-    from app.publisher_crawler import PublisherCrawler
-
+def crawl_publisher(request: PublisherCrawlRequest):
+    """Launch a multi-publisher crawl inside the independent Windows worker."""
     job_id = str(uuid.uuid4())
+    journal_url = str(request.journal_url)
+    keyword = request.keyword or ""
+    max_pages = request.max_pages or 2
+    max_pdfs = request.max_pdfs or 5
+
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOG_DIR / f"job_{job_id}.log"
+
     job = {
         "job_id": job_id,
+        "engine": "publisher",
         "platform": "publisher",
-        "status": "RUNNING",
-        "journal_url": str(request.journal_url),
-        "keyword": request.keyword or "",
+        "status": "QUEUED",
+        "journal_url": journal_url,
+        "keyword": keyword,
+        "max_pages": max_pages,
+        "max_pdfs": max_pdfs,
+        "download_pdfs": bool(request.download_pdfs),
+        "persist_to_firestore": bool(request.persist_to_firestore),
+        "enable_public_api_fallback": bool(getattr(request, "enable_public_api_fallback", True)),
+        "worker_log": str(log_path),
         "created_at": utcnow(),
     }
+
     try:
+        # Persist the job before launching the independent subprocess.
         store.save_job(job)
-        async with PublisherCrawler() as crawler:
-            result = await crawler.crawl(
-                start_url=str(request.journal_url),
-                keyword=request.keyword or "",
-                job_id=job_id,
-                max_pages=request.max_pages or 2,
-                max_pdfs=request.max_pdfs or 5,
-                persist_to_firestore=request.persist_to_firestore,
-                download_pdfs=request.download_pdfs,
+
+        command = [
+            sys.executable,
+            "-m",
+            "app.worker",
+            "--engine", "publisher",
+            "--job-id", job_id,
+            "--journal-url", journal_url,
+            "--keyword", keyword,
+            "--max-pages", str(max_pages),
+            "--max-pdfs", str(max_pdfs),
+        ]
+        if not request.download_pdfs:
+            command.append("--no-download-pdfs")
+        if not request.persist_to_firestore:
+            command.append("--dry-run")
+        if not bool(getattr(request, "enable_public_api_fallback", True)):
+            command.append("--no-public-api-fallback")
+
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        with open(log_path, "a", encoding="utf-8") as log_file:
+            process = subprocess.Popen(
+                command,
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=creation_flags,
+                close_fds=True,
             )
-        diag = result.get("diagnostics") or {}
-        store.update_job(job_id, {
-            "status": "COMPLETED",
+
+        print(
+            f"[API] Started publisher worker PID {process.pid} for job {job_id}",
+            flush=True,
+        )
+
+        return {
+            "job_id": job_id,
+            "engine": "publisher",
             "platform": "publisher",
-            "adapter_used": result.get("adapter_used"),
-            "support_status": result.get("support_status"),
-            "source_strategy": result.get("source_strategy"),
-            "completed_at": utcnow(),
-            "discovered_article_count": result["discovered_article_count"],
-            "matching_pdf_count": result["matching_pdf_count"],
-            "failure_category": diag.get("failure_category"),
-        })
-        return {"job_id": job_id, "status": "COMPLETED", **result}
+            "status": "QUEUED",
+            "worker_pid": process.pid,
+            "message": "Publisher crawl started in an independent worker process.",
+        }
+
     except Exception as exc:
         try:
-            store.update_job(job_id, {"status": "FAILED", "error": str(exc)[:1000]})
+            current_job = store.get_job(job_id)
+            if current_job:
+                current_job.update({
+                    "status": "FAILED",
+                    "engine": "publisher",
+                    "completed_at": utcnow(),
+                    "failure_category": "SUBPROCESS_LAUNCH_ERROR",
+                    "error": f"{type(exc).__name__}: {exc}"[:1000],
+                })
+                store.save_job(current_job)
         except Exception:
             pass
         raise HTTPException(
             status_code=500,
-            detail=f"Publisher crawl failed: {type(exc).__name__}: {exc}",
+            detail=f"Could not launch publisher worker: {type(exc).__name__}: {exc}",
         )
