@@ -21,3 +21,5 @@ data/pdfs/*.pdf
 .mypy_cache/
 .idea/
 .vscode/
+
+data/custom_archive_profiles.json
