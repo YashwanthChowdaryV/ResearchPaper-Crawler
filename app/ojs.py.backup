@@ -19,8 +19,12 @@ from app.metadata_extractor import extract_pdf_metadata
 from app.html_metadata_extractor import extract_html_metadata
 from app.author_email_extractor import (
     extract_pdf_email_evidence,
+    extract_emails_from_text,
+    extract_email_evidence_from_text,
     build_author_email_records,
 )
+
+from app.ocr_extractor import ocr_page
 
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Z0-9]+\b", re.I)
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
@@ -740,8 +744,10 @@ class OJSCrawler:
         }
 
 
+
 def extract_pdf(self, pdf_path: Path, keyword: str, pdf_url: str):
     """Extract metadata and match keywords using native text or OCR text."""
+
     metadata = extract_pdf_metadata(pdf_path, pdf_url=pdf_url)
 
     page_texts = metadata.get("page_texts") or []
@@ -758,50 +764,147 @@ def extract_pdf(self, pdf_path: Path, keyword: str, pdf_url: str):
                 for page_no, page in enumerate(document, start=1)
             ]
 
-    # IMPORTANT: Pass OCR/native page text to the dedicated email extractor.
+    # ---------------------------------------------------------
+    # 1. Additional OCR for pages where no email was detected
+    # ---------------------------------------------------------
+
+    email_ocr_pages = []
+    email_ocr_warnings = []
+    supplemental_email_evidence = []
+    supplemental_emails = []
+
+    page_text_by_number = {
+        item.get("page"): item
+        for item in page_texts
+        if isinstance(item, dict)
+    }
+
+    try:
+        with fitz.open(pdf_path) as document:
+            for page_number, page in enumerate(document, start=1):
+
+                page_item = page_text_by_number.get(page_number, {})
+                page_text = page_item.get("text") or ""
+
+                # Skip pages where native text or existing OCR
+                # has already detected an email.
+                if extract_emails_from_text(page_text):
+                    continue
+
+                # Do not OCR a page that was already OCR-processed.
+                if page_item.get("text_source") == "rapidocr":
+                    continue
+
+                try:
+                    ocr_text = ocr_page(page)
+
+                    email_ocr_pages.append(page_number)
+
+                    if not ocr_text.strip():
+                        continue
+
+                    found_emails = extract_emails_from_text(ocr_text)
+
+                    if not found_emails:
+                        continue
+
+                    supplemental_emails.extend(found_emails)
+
+                    supplemental_email_evidence.extend(
+                        extract_email_evidence_from_text(
+                            ocr_text,
+                            source="rapidocr",
+                            page_number=page_number,
+                        )
+                    )
+
+                except Exception as exc:
+                    email_ocr_warnings.append(
+                        f"Email OCR failed on page {page_number}: "
+                        f"{type(exc).__name__}: {str(exc)[:180]}"
+                    )
+
+    except Exception as exc:
+        email_ocr_warnings.append(
+            "Email OCR document processing failed: "
+            f"{type(exc).__name__}: {str(exc)[:180]}"
+        )
+
+    # ---------------------------------------------------------
+    # 2. Extract existing native-text and OCR email evidence
+    # ---------------------------------------------------------
+
     email_data = extract_pdf_email_evidence(
         pdf_path,
         page_texts=page_texts,
     )
 
-    def normalize_for_match(value: str) -> str:
-        value = unicodedata.normalize("NFKD", value or "")
-        value = "".join(ch for ch in value if not unicodedata.combining(ch))
-        value = value.casefold().replace("-\n", "").replace("-\r\n", "")
-        value = re.sub(r"[\s\u00ad]+", " ", value)
-        return value.strip()
+    # Merge existing evidence with supplemental OCR evidence.
+    email_evidence = list(
+        email_data.get("email_evidence") or []
+    )
 
-    normalized_keyword = normalize_for_match(keyword)
-    matched_pages = []
+    email_evidence.extend(supplemental_email_evidence)
 
-    for item in page_texts:
-        page_number = item.get("page")
-        page_text = item.get("text") or ""
-        normalized_page = normalize_for_match(page_text)
-
-        if normalized_keyword and normalized_keyword in normalized_page:
-            matched_pages.append(page_number)
-
-    ocr_emails = []
-
-    for page_item in page_texts:
-        if page_item.get("text_source") == "rapidocr":
-            ocr_emails.extend(EMAIL_RE.findall(page_item.get("text") or ""))
+    # ---------------------------------------------------------
+    # 3. Collect and deduplicate all detected emails
+    # ---------------------------------------------------------
 
     emails = list(dict.fromkeys(
         list(metadata.get("emails") or [])
         + list(email_data.get("emails") or [])
-        + [email.strip().lower() for email in ocr_emails]
+        + supplemental_emails
     ))
 
-    email_evidence = list(email_data.get("email_evidence") or [])
+    # ---------------------------------------------------------
+    # 4. Normalize text for keyword matching
+    # ---------------------------------------------------------
+
+    def normalize_for_match(value: str) -> str:
+        value = unicodedata.normalize("NFKD", value or "")
+        value = "".join(
+            ch for ch in value
+            if not unicodedata.combining(ch)
+        )
+        value = value.casefold()
+        value = value.replace("-\n", "").replace("-\r\n", "")
+        value = re.sub(r"[\s\u00ad]+", " ", value)
+
+        return value.strip()
+
+    normalized_keyword = normalize_for_match(keyword)
+
+    matched_pages = []
+
+    for item in page_texts:
+        if not isinstance(item, dict):
+            continue
+
+        page_number = item.get("page")
+        page_text = item.get("text") or ""
+
+        normalized_page = normalize_for_match(page_text)
+
+        if (
+            normalized_keyword
+            and normalized_keyword in normalized_page
+        ):
+            matched_pages.append(page_number)
+
+    # ---------------------------------------------------------
+    # 5. Ensure existing OCR emails have evidence records
+    # ---------------------------------------------------------
 
     evidenced = {
         str(item.get("email", "")).strip().lower()
-        for item in email_evidence if isinstance(item, dict)
+        for item in email_evidence
+        if isinstance(item, dict)
     }
 
     for page_item in page_texts:
+        if not isinstance(page_item, dict):
+            continue
+
         if page_item.get("text_source") != "rapidocr":
             continue
 
@@ -819,34 +922,98 @@ def extract_pdf(self, pdf_path: Path, keyword: str, pdf_url: str):
                     "context": page_text[:1200],
                     "evidence_type": "ocr_text",
                 })
+
                 evidenced.add(normalized_email)
+
+    # ---------------------------------------------------------
+    # 6. Prepare OCR status and warnings
+    # ---------------------------------------------------------
+
+    combined_warnings = (
+        list(metadata.get("warnings") or [])
+        + email_ocr_warnings
+    )
+
+    combined_ocr_pages = sorted(set(
+        list(metadata.get("ocr_pages") or [])
+        + email_ocr_pages
+    ))
+
+    ocr_attempted = bool(
+        metadata.get("ocr_attempted", False)
+        or email_ocr_pages
+        or email_ocr_warnings
+    )
+
+    ocr_available = metadata.get("ocr_available")
+
+    if email_ocr_pages:
+        ocr_available = True
+
+    # ---------------------------------------------------------
+    # 7. Return extracted metadata and evidence
+    # ---------------------------------------------------------
 
     return {
         "matched": bool(matched_pages),
         "matched_pages": matched_pages,
-        "page_count": metadata.get("page_count", len(page_texts)),
+
+        "page_count": metadata.get(
+            "page_count",
+            len(page_texts),
+        ),
+
         "title": metadata.get("title"),
         "doi": metadata.get("doi"),
         "authors": metadata.get("authors", []),
+
         "emails": emails,
         "email_evidence": email_evidence,
-        "corresponding_author": metadata.get("corresponding_author"),
-        "corresponding_email": metadata.get("corresponding_email"),
+
+        "corresponding_author": metadata.get(
+            "corresponding_author"
+        ),
+        "corresponding_email": metadata.get(
+            "corresponding_email"
+        ),
+
         "publication_year": metadata.get("publication_year"),
         "document_type": metadata.get("document_type"),
-        "metadata_sources": metadata.get("metadata_sources", {}),
-        "field_evidence": metadata.get("field_evidence", {}),
-        "warnings": metadata.get("warnings", []),
-        "suspicious_author_candidates": metadata.get("suspicious_author_candidates", []),
+
+        "metadata_sources": metadata.get(
+            "metadata_sources",
+            {}
+        ),
+
+        "field_evidence": metadata.get(
+            "field_evidence",
+            {}
+        ),
+
+        "warnings": combined_warnings,
+
+        "suspicious_author_candidates": metadata.get(
+            "suspicious_author_candidates",
+            []
+        ),
+
         "pdf_metadata": metadata.get("pdf_metadata", {}),
-        "pdf_metadata_author": (metadata.get("pdf_metadata") or {}).get("author"),
-        "ocr_pages": metadata.get("ocr_pages", []),
-        "ocr_attempted": metadata.get("ocr_attempted", False),
-        "ocr_available": metadata.get("ocr_available"),
+
+        "pdf_metadata_author": (
+            metadata.get("pdf_metadata") or {}
+        ).get("author"),
+
+        "ocr_pages": combined_ocr_pages,
+        "ocr_attempted": ocr_attempted,
+        "ocr_available": ocr_available,
+
+        "email_ocr_pages": email_ocr_pages,
+        "email_ocr_warnings": email_ocr_warnings,
+
         "page_texts": page_texts,
     }
 
-
+    
     def build_author_records(
         self,
         author_values,

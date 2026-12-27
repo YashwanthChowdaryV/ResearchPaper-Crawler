@@ -1,5 +1,8 @@
 
 import hashlib
+import time
+import requests
+
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
@@ -9,6 +12,7 @@ from firebase_admin import credentials
 from google.auth.transport.requests import Request
 
 from app.config import settings
+from app.author_merger import normalize_author_key, is_bad_title
 
 
 class FirebaseStore:
@@ -29,8 +33,6 @@ class FirebaseStore:
         if not settings.firebase_project_id:
             raise RuntimeError("Set FIREBASE_PROJECT_ID in .env.")
 
-        import requests
-
         self.session = requests.Session()
 
         try:
@@ -44,6 +46,7 @@ class FirebaseStore:
                 cred = credentials.ApplicationDefault()
 
             options = {"projectId": settings.firebase_project_id}
+
             if settings.firebase_database_url:
                 options["databaseURL"] = settings.firebase_database_url
 
@@ -53,10 +56,12 @@ class FirebaseStore:
         self.credentials.refresh(Request())
 
         self.project_id = settings.firebase_project_id
+
         self.base_url = (
             f"https://firestore.googleapis.com/v1/projects/"
             f"{self.project_id}/databases/(default)/documents"
         )
+
         self.initialized = True
 
     def _headers(self):
@@ -71,14 +76,19 @@ class FirebaseStore:
     def _encode(self, value):
         if value is None:
             return {"nullValue": None}
+
         if isinstance(value, bool):
             return {"booleanValue": value}
+
         if isinstance(value, int):
             return {"integerValue": str(value)}
+
         if isinstance(value, float):
             return {"doubleValue": value}
+
         if isinstance(value, str):
             return {"stringValue": value}
+
         if isinstance(value, dict):
             return {
                 "mapValue": {
@@ -88,31 +98,66 @@ class FirebaseStore:
                     }
                 }
             }
+
         if isinstance(value, list):
             return {
                 "arrayValue": {
                     "values": [self._encode(item) for item in value]
                 }
             }
+
         return {"stringValue": str(value)}
 
     def _save_document(self, collection, document_id, data):
         self.initialize()
 
         url = f"{self.base_url}/{collection}/{document_id}"
+
         fields = {
             key: self._encode(value)
             for key, value in data.items()
         }
 
-        response = self.session.patch(
-            url,
-            headers=self._headers(),
-            json={"fields": fields},
-            timeout=30,
+        retryable_statuses = {429, 500, 502, 503, 504}
+        auth_refreshed = False
+
+        for attempt in range(4):
+            try:
+                response = self.session.patch(
+                    url,
+                    headers=self._headers(),
+                    json={"fields": fields},
+                    timeout=30,
+                )
+
+                # Refresh authentication once if the token is rejected.
+                if response.status_code == 401 and not auth_refreshed:
+                    self.credentials.refresh(Request())
+                    auth_refreshed = True
+                    continue
+
+                # Retry temporary Firestore/server errors.
+                if response.status_code in retryable_statuses:
+                    if attempt < 3:
+                        time.sleep(2 ** attempt)
+                        continue
+
+                response.raise_for_status()
+                return response.json()
+
+            except (
+                requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError,
+            ):
+                if attempt >= 3:
+                    raise
+
+                time.sleep(2 ** attempt)
+
+        raise RuntimeError(
+            f"Firestore write failed after retries: "
+            f"{collection}/{document_id}"
         )
-        response.raise_for_status()
-        return response.json()
 
     def save_job(self, job: dict[str, Any]):
         self._save_document("crawl_jobs", job["job_id"], job)
@@ -122,13 +167,80 @@ class FirebaseStore:
 
     @staticmethod
     def _make_author_id(author: dict, article_id: str, index: int) -> str:
-        name = str(author.get("name") or author.get("author_name") or "").strip()
-        email = str(author.get("email") or "").strip().lower()
-        order = author.get("author_order", index + 1)
+        """Deterministic author ID keyed ONLY on (article_id, normalized_name).
 
-        identity = f"{article_id}|{email or name.casefold()}|{order}"
-
+        Excludes email and author_order so re-crawls update the same author
+        document idempotently instead of creating duplicate records.
+        """
+        name = str(
+            author.get("name") or author.get("author_name") or ""
+        ).strip()
+        norm_key = normalize_author_key(name) or name.casefold()
+        identity = f"{article_id}|{norm_key}"
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def get_document(self, collection: str, document_id: str):
+        self.initialize()
+        url = f"{self.base_url}/{collection}/{document_id}"
+        response = self.session.get(url, headers=self._headers(), timeout=30)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        fields = response.json().get("fields", {})
+        return {
+            key: self._decode_firestore_value(value)
+            for key, value in fields.items()
+        }
+
+    def find_article_by_doi(self, doi: str | None) -> dict[str, Any] | None:
+        """Read-only lookup for an existing article matching a normalized DOI.
+
+        Uses Firestore REST ``runQuery``. Gracefully returns ``None`` if no
+        match exists or if the query fails so callers can proceed safely.
+        """
+        if not doi:
+            return None
+        normalized = str(doi).strip().lower()
+        if not normalized.startswith("10."):
+            return None
+        try:
+            self.initialize()
+            query_url = f"{self.base_url}:runQuery"
+            payload = {
+                "structuredQuery": {
+                    "from": [{"collectionId": "articles"}],
+                    "where": {
+                        "fieldFilter": {
+                            "field": {"fieldPath": "doi"},
+                            "op": "EQUAL",
+                            "value": {"stringValue": normalized},
+                        }
+                    },
+                    "limit": 1,
+                }
+            }
+            response = self.session.post(
+                query_url,
+                headers=self._headers(),
+                json=payload,
+                timeout=15,
+            )
+            if response.status_code != 200:
+                return None
+            for row in response.json() or []:
+                doc = row.get("document")
+                if not doc:
+                    continue
+                fields = doc.get("fields", {})
+                decoded = {
+                    key: self._decode_firestore_value(value)
+                    for key, value in fields.items()
+                }
+                decoded.setdefault("article_id", doc["name"].rsplit("/", 1)[-1])
+                return decoded
+        except Exception:
+            return None
+        return None
 
     def save_pdf_and_records(
         self,
@@ -139,36 +251,71 @@ class FirebaseStore:
         evidence: list[dict],
     ):
         """Persist PDF, article, author-name/email and evidence records."""
+
         self.initialize()
 
         pdf_record = dict(pdf_record)
         article = dict(article)
 
+        # PDFs remain on the local machine.
         pdf_record["storage_status"] = "LOCAL_ONLY"
         pdf_record["local_path"] = str(pdf_path)
         pdf_record["storage_path"] = None
         pdf_record["storage_uri"] = None
 
+        # Save PDF metadata.
         self._save_document(
-            "pdf_documents", pdf_record["pdf_id"], pdf_record
+            "pdf_documents",
+            pdf_record["pdf_id"],
+            pdf_record,
         )
 
-        self._save_document(
-            "articles", article["article_id"], article
-        )
+        # Save article metadata without clobbering good existing fields with
+        # empty/weaker values.
+        try:
+            existing_article = self.get_document("articles", article["article_id"])
+        except Exception:
+            existing_article = None
 
+        if existing_article:
+            for field_name in ("title", "doi", "keyword", "publication_year", "document_type", "corresponding_author", "corresponding_email"):
+                new_val = article.get(field_name)
+                old_val = existing_article.get(field_name)
+                if (new_val is None or new_val == "") and old_val:
+                    article[field_name] = old_val
+                elif field_name == "title" and new_val and old_val and is_bad_title(new_val) and not is_bad_title(old_val):
+                    article["title"] = old_val
+                    article["title_source"] = existing_article.get("title_source")
+
+        # Save authors and article-author relationships idempotently.
+        author_ids: list[str] = []
+        seen_author_ids: set[str] = set()
         for index, original_author in enumerate(authors or []):
             author = dict(original_author)
 
             author_id = author.get("author_id") or self._make_author_id(
-                author, article["article_id"], index
+                author,
+                article["article_id"],
+                index,
             )
-            author["author_id"] = str(author_id)
+            author_id = str(author_id)
+            if author_id in seen_author_ids:
+                continue
+            seen_author_ids.add(author_id)
+            author_ids.append(author_id)
 
-            author.setdefault("article_id", article["article_id"])
-            author.setdefault("author_order", index + 1)
+            author["author_id"] = author_id
 
-            self._save_document("authors", author["author_id"], author)
+            if not author.get("article_id"):
+                author["article_id"] = article["article_id"]
+            if not author.get("author_order"):
+                author["author_order"] = index + 1
+
+            self._save_document(
+                "authors",
+                author["author_id"],
+                author,
+            )
 
             link_id = (
                 f"{article['article_id']}_{author['author_id']}"
@@ -185,6 +332,14 @@ class FirebaseStore:
                 },
             )
 
+        article["author_ids"] = author_ids
+        self._save_document(
+            "articles",
+            article["article_id"],
+            article,
+        )
+
+        # Save extracted evidence.
         for index, item in enumerate(evidence or []):
             evidence_id = f"{pdf_record['pdf_id']}_{index}"
 
@@ -199,14 +354,69 @@ class FirebaseStore:
             evidence_data["evidence_id"] = evidence_id
 
             self._save_document(
-                "evidence", evidence_id, evidence_data
+                "evidence",
+                evidence_id,
+                evidence_data,
             )
 
     def update_job(self, job_id: str, updates: dict):
         updates = dict(updates)
-        updates["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-        self._save_document("crawl_jobs", job_id, updates)
+        updates["updated_at"] = datetime.now(
+            timezone.utc
+        ).isoformat()
+
+        self._save_document(
+            "crawl_jobs",
+            job_id,
+            updates,
+        )
 
 
+    @staticmethod
+    def _decode_firestore_value(value):
+        if "stringValue" in value:
+            return value["stringValue"]
+        if "integerValue" in value:
+            return int(value["integerValue"])
+        if "doubleValue" in value:
+            return float(value["doubleValue"])
+        if "booleanValue" in value:
+            return value["booleanValue"]
+        if "nullValue" in value:
+            return None
+        if "timestampValue" in value:
+            return value["timestampValue"]
+        if "mapValue" in value:
+            return {
+                key: FirebaseStore._decode_firestore_value(item)
+                for key, item in value["mapValue"].get("fields", {}).items()
+            }
+        if "arrayValue" in value:
+            return [
+                FirebaseStore._decode_firestore_value(item)
+                for item in value["arrayValue"].get("values", [])
+            ]
+        return None
+
+    def get_job(self, job_id: str):
+        self.initialize()
+
+        url = f"{self.base_url}/crawl_jobs/{job_id}"
+        response = self.session.get(
+            url,
+            headers=self._headers(),
+            timeout=30,
+        )
+
+        if response.status_code == 404:
+            return None
+
+        response.raise_for_status()
+        fields = response.json().get("fields", {})
+
+        return {
+            key: self._decode_firestore_value(value)
+            for key, value in fields.items()
+        }
 store = FirebaseStore()

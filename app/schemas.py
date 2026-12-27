@@ -7,6 +7,8 @@ class CrawlRequest(BaseModel):
     max_pages: int | None = Field(default=None, ge=1, le=1000)
     max_pdfs: int | None = Field(default=None, ge=1, le=2000)
     use_browser_fallback: bool = True
+    force_reprocess: bool = False
+    skip_existing: bool = False
 
 class CrawlResponse(BaseModel):
     job_id: str

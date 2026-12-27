@@ -1,0 +1,178 @@
+[
+  {
+    "id": "psicoespacios_2024",
+    "pdf_file": "6d6014ca2e2f2b6fc8dff80e3db200280244a97eebf48f6febf9b7d4df5a72be.pdf",
+    "expected_title": "Fenomenología y práctica clínica: tradiciones, fenómenos clínicos y procesos de cambio terapéutico",
+    "expected_authors": [
+      "Luis Javier Tobón Restrepo",
+      "Cristian Correa Ramírez"
+    ],
+    "notes": "Cover page p.1 + stale wrong PDF /Title metadata; real title & authors on p.2"
+  },
+  {
+    "id": "revistaaen_16801",
+    "pdf_file": "c4d28f8758fc532383089daf86b9ebc686a1f69577f57e1c7c6522dfcf483a9d.pdf",
+    "expected_title": "Aplicación del modelo de la recuperación a la psicosis en la práctica clínica cotidiana. Una experiencia grupal de 2 años.",
+    "expected_authors": [
+      "Matilde Blanco Venzalá",
+      "Mª Ángeles Ramírez Morgado",
+      "Mª José Rodríguez Sánchez",
+      "María Iriarte Rivero"
+    ],
+    "notes": "Cover pages p.1-2; real content on p.3 with superscript letters a,b,c,d"
+  },
+  {
+    "id": "pt_lurz_bonobos",
+    "pdf_file": "8b09b1416f7a207a710c8931c97893b081f5739b90adac33d07c2df7fd809f3c.pdf",
+    "expected_title": "Are Bonobos Anxious When Others Are Ignorant of a Threat? Using an Affect Measure to Assess Theory-of-Mind Abilities in Bonobos",
+    "expected_authors": [
+      "Robert Lurz",
+      "Steven Samuel",
+      "Jonathan Mshvelidze",
+      "Abbey Cherry",
+      "Jaida Dent",
+      "Jordy Garcia",
+      "Angelina Lambros",
+      "Amanda Epping",
+      "Jared Taglialatela"
+    ],
+    "notes": "9 authors across 2 lines; affiliation 'Conservation Initiative, Des Moines' wrongly beat authors previously"
+  },
+  {
+    "id": "efklides_metacog",
+    "pdf_file": "19c59acd4053d0f4ffb5e92af15e3dd4e3d0312d3b81fbd4cf9ceac612e6c612.pdf",
+    "expected_title": "How Does Metacognition Contribute to the Regulation of Learning? An Integrative Approach",
+    "expected_authors": [
+      "Anastasia Efklides"
+    ],
+    "notes": "Title fragment 'of Learning? An Integrative Approach' was previously extracted as author"
+  },
+  {
+    "id": "pt_jeremic",
+    "pdf_file": "91543325f1c84a3a1be4518bcb73198ca3bceb0e8e2839144690856bfec06c95.pdf",
+    "expected_title": "Psihološki aspekti temperature boje svjetlosti",
+    "expected_authors": [
+      "Željko Jeremić",
+      "Dragutin Ivanec"
+    ],
+    "notes": "Croatian conjunction 'i' between two authors + diacritics"
+  },
+  {
+    "id": "pt_topic_3",
+    "pdf_file": "9ac5e3851b8d5dd1c93ebd51770d2f56bfebb677d98789bb600c9c66c4c0bdce.pdf",
+    "expected_title": "Interakcija između predznaka i pariteta pri obradi jednoznamenkastih brojeva",
+    "expected_authors": [
+      "Vanja Topić",
+      "Mia Šetić Beg",
+      "Dražen Domijan"
+    ],
+    "notes": "Croatian conjunction 'i' + superscript digits"
+  },
+  {
+    "id": "pt_ostojic_123",
+    "pdf_file": "1c4ec3058910ed072d2be8619d2e73b0786e58bf31cd523ade02fc22daec7cec.pdf",
+    "expected_title": "Pristranost u citiranju literature u komparativnoj psihologiji: primjer istraživanja o fizičkoj kogniciji životinja objavljenih između 1994. i 2019. godine",
+    "expected_authors": [
+      "Ljerka Ostojić"
+    ],
+    "notes": "Single author with multiple comma-separated superscripts '1, 2, 3'"
+  },
+  {
+    "id": "phenomena_32",
+    "pdf_file": "83db0e3e30b8c7702c588089946716a9baf2a9a70e06704b5c8a592ecb6c284e.pdf",
+    "expected_title": "Anatomia di una scelta irrazionale: verso una nuova ipotesi di studio sul decision-making e il disjunction effect",
+    "expected_authors": [
+      "Martina Messina",
+      "Silvia dell'Orco",
+      "Tilde Annunziato",
+      "Carmen Giannetti",
+      "Yari Mirko Alfano",
+      "Maria Guastaferro",
+      "Teresa Longobardi",
+      "Vania Costa",
+      "Davide Di Sarno",
+      "Enrico Moretto",
+      "Margherita Rosato",
+      "Giuseppina Di Ronza",
+      "Barbara Vitulano",
+      "Daniela Iennaco"
+    ],
+    "notes": "14 authors across 3 lines + editorial board sidebar to exclude"
+  },
+  {
+    "id": "headachemed_1032",
+    "pdf_file": "b37a9b524e600af75a3b08de1e41b56a2083d4b04ada412a2b2eeae58ca95f48.pdf",
+    "expected_title": "Internal carotid artery dissection associated with acute dengue virus infection: a case report",
+    "expected_authors": [
+      "Annelise Akemi Higa Lee",
+      "Ana Carolina Montouro Stoarri",
+      "Renan Domingues"
+    ],
+    "notes": "Case report with sidebar contact block"
+  },
+  {
+    "id": "gaerpsy_43",
+    "pdf_file": "06220bd63c5c569bbf6ee6c62b331b391a3cd0eebb229ae31c2d221dfeff8e24.pdf",
+    "expected_title": "Teachers’ experiences of working with newly initiated basotho boy learners underwent indigenous male circumcision: A case of rural high schools in Free State Province, South Africa",
+    "expected_authors": [
+      "Kananga Robert Mukuna"
+    ],
+    "notes": "Single author + 28pt drop-cap 'M' on page 1"
+  },
+  {
+    "id": "pt_vladisavljevic",
+    "pdf_file": "ceddb577dd161538833f4e7ed23e2ae419255d3ecdd25410bacc611c0331f8d6.pdf",
+    "expected_title": "Kognitivna obrada sintaktički dvosmislenih konstrukcija: Uvidi iz obrade konstrukcija s globalno dvosmislenim odnosnim rečenicama",
+    "expected_authors": [
+      "Marko Vladisavljević",
+      "Ksenija Bogetić"
+    ],
+    "notes": "Croatian conjunction 'i' + superscripts"
+  },
+  {
+    "id": "pt_bajsanski",
+    "pdf_file": "e5645311e385c76082f334007f522ffbd152015e268836af7a5107f2af84da4c.pdf",
+    "expected_title": "Povezanost prihvaćanja psiholoških miskoncepcija s metakognitivnim procjenama, obrazovanjem, kognitivnim stilom i paranormalnim vjerovanjima",
+    "expected_authors": [
+      "Igor Bajšanski",
+      "Valnea Žauhar",
+      "Pavle Valerjev"
+    ],
+    "notes": "3 Croatian authors with 'i' conjunction"
+  },
+  {
+    "id": "pt_maglic",
+    "pdf_file": "e8ed8032fd544de48cf5ec3eb0636fe793a0543963bb0ccda0b0e5339dd7710d.pdf",
+    "expected_title": "Racionalnost i (svjetonazorska) polarizacija uvjerenja",
+    "expected_authors": [
+      "Marina Maglić",
+      "Andrea Vranić"
+    ],
+    "notes": "2 Croatian authors with 'i' conjunction"
+  },
+  {
+    "id": "pt_maric_domijan",
+    "pdf_file": "fafaa6a9b2c2290140600fe665f91232507275e8dc84587a3ab9ba85b7d48eb8.pdf",
+    "expected_title": "Mogu li kognicija i emocije utjecati na vid?",
+    "expected_authors": [
+      "Mateja Marić",
+      "Dražen Domijan"
+    ],
+    "notes": "2 Croatian authors with 'i' conjunction"
+  },
+  {
+    "id": "pcp_1710",
+    "pdf_file": "0de58e53f9cb94f7e7ea25fcd495853e86a2cfb569c18cfc9313b0da30262db7.pdf",
+    "expected_title": "Relationship between Suicide Attempt History and Borderline Personality Disorder, Aggression, Impulsivity, and Self-Mutilative Behavior among Male Inpatients with Substance Use Disorder",
+    "expected_authors": [
+      "Vahap Karabulut",
+      "Cuneyt Evren",
+      "İzgi Alniak",
+      "Ozlem Helin Carkci",
+      "Gokhan Umut",
+      "Turan Cetin",
+      "Hanife Yilmaz Cengel"
+    ],
+    "notes": "7 authors with thin spaces + superscripts + corresponding author line"
+  }
+]

@@ -87,7 +87,8 @@ def extract_page_texts(document: fitz.Document, dpi: int = 190) -> dict[str, Any
                     source = "rapidocr"
                     ocr_pages.append(page_number)
             except Exception as exc:
-                ocr_available = False
+                if ocr_available is None:
+                    ocr_available = False
                 warnings.append(
                     f"OCR failed on page {page_number}: {type(exc).__name__}: {str(exc)[:180]}"
                 )

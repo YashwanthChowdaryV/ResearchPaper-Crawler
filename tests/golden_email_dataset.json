@@ -1,0 +1,335 @@
+[
+  {
+    "id": "headachemedicine_1032",
+    "pdf_file": "b37a9b524e600af75a3b08de1e41b56a2083d4b04ada412a2b2eeae58ca95f48.pdf",
+    "authors": [
+      "Annelise Akemi Higa Lee",
+      "Ana Carolina Montouro Stoarri",
+      "Renan Domingues"
+    ],
+    "expected_author_emails": [
+      "a.higalee@gmail.com"
+    ],
+    "expected_matches": {
+      "Annelise Akemi Higa Lee": "a.higalee@gmail.com"
+    },
+    "forbidden_emails": [
+      "abstracta.higalee@gmail.com"
+    ],
+    "notes": "Glue bug on word 'Abstract' before email"
+  },
+  {
+    "id": "pcp_3574",
+    "pdf_file": "0d6fc2dfa97c8ba3f592f662073ece3646332049f35cbfd3f75598457d208a07.pdf",
+    "authors": [
+      "Rebecca Morris",
+      "Dominic Stringer",
+      "Olena Said",
+      "Ece Sengun Filiz",
+      "Ben Carter",
+      "Jessica Bentley",
+      "Johanna L. Keeler",
+      "Vanessa Lawrence",
+      "Janet Treasure",
+      "Ulrike Schmidt",
+      "Dasha Nicholls",
+      "Hubertus Himmerich"
+    ],
+    "expected_author_emails": [
+      "rebecca.c.morris@kcl.ac.uk"
+    ],
+    "expected_matches": {
+      "Rebecca Morris": "rebecca.c.morris@kcl.ac.uk"
+    },
+    "forbidden_emails": [
+      "provideddata@baseline.abbreviations"
+    ],
+    "notes": "Corresponding author line + prose 'at' bug"
+  },
+  {
+    "id": "phenomena_32",
+    "pdf_file": "83db0e3e30b8c7702c588089946716a9baf2a9a70e06704b5c8a592ecb6c284e.pdf",
+    "authors": [
+      "Martina Messina",
+      "Silvia Dell'Orco",
+      "Tilde Annunziato",
+      "Carmen Giannetti",
+      "Yari Mirko Alfano",
+      "Maria Guastaferro",
+      "Teresa Longobardi",
+      "Vania Costa",
+      "Alfonso Davide Di Sarno",
+      "Enrico Moretto",
+      "Margherita Rosato",
+      "Giuseppina Di Ronza",
+      "Barbara Vitulano",
+      "Daniela Iennaco"
+    ],
+    "expected_author_emails": [
+      "dr.martinamessina@gmail.com"
+    ],
+    "expected_matches": {
+      "Martina Messina": "dr.martinamessina@gmail.com"
+    },
+    "forbidden_emails": [
+      "piùdr.martinamessina@gmail.com",
+      ".martinamessina@gmail.com"
+    ],
+    "notes": "Column merge / leading text glue before dr.martinamessina"
+  },
+  {
+    "id": "revistaaen_16801",
+    "pdf_file": "c4d28f8758fc532383089daf86b9ebc686a1f69577f57e1c7c6522dfcf483a9d.pdf",
+    "authors": [
+      "Matilde Blanco Venzalá",
+      "Mª Ángeles Morgado",
+      "Mª José Rodríguez Sánchez",
+      "María Iriarte Rivero"
+    ],
+    "expected_author_emails": [
+      "matilde.blanco.sspa@juntadeandalucia.es"
+    ],
+    "expected_matches": {
+      "Matilde Blanco Venzalá": "matilde.blanco.sspa@juntadeandalucia.es"
+    },
+    "forbidden_emails": [],
+    "notes": "Cover page PDF; email on page 3 with Correspondencia:"
+  },
+  {
+    "id": "revistaaen_17372",
+    "pdf_file": "a8f452d2566fed4844706bcba090b65fca861907c37fe5ecdd6c4d8c1046a2a9.pdf",
+    "authors": [
+      "Javier Manjón González"
+    ],
+    "expected_author_emails": [
+      "xsacavera@hotmail.com"
+    ],
+    "expected_matches": {
+      "Javier Manjón González": "xsacavera@hotmail.com"
+    },
+    "forbidden_emails": [],
+    "notes": "Single author whose email handle does not resemble name"
+  },
+  {
+    "id": "psicoespacios_2024",
+    "pdf_file": "6d6014ca2e2f2b6fc8dff80e3db200280244a97eebf48f6febf9b7d4df5a72be.pdf",
+    "authors": [
+      "Luis Javier Tobón Restrepo",
+      "Cristian Correa Ramirez"
+    ],
+    "expected_author_emails": [
+      "javier.tobon@udea.edu.co",
+      "cristian.correa@upb.edu.co"
+    ],
+    "expected_matches": {
+      "Luis Javier Tobón Restrepo": "javier.tobon@udea.edu.co",
+      "Cristian Correa Ramirez": "cristian.correa@upb.edu.co"
+    },
+    "forbidden_emails": [
+      "//orcid.org/0000-0002-6334-9133javier.tobon@udea.edu.co",
+      "0000-0002-6334-9133javier.tobon@udea.edu.co",
+      "//orcid.org/0000-0002-3217-6663cristian.correa@upb.edu.co",
+      "0000-0002-3217-6663cristian.correa@upb.edu.co"
+    ],
+    "notes": "Cover page PDF; emails on page 2 with URL-encoded mailto: and ORCID line above"
+  },
+  {
+    "id": "pcp_1710",
+    "pdf_file": "0de58e53f9cb94f7e7ea25fcd495853e86a2cfb569c18cfc9313b0da30262db7.pdf",
+    "authors": [
+      "Vahap Karabulut",
+      "Cuneyt Evren",
+      "İzgi Alniak",
+      "Ozlem Helin Carkci",
+      "Gokhan Umut",
+      "Turan Cetin",
+      "Hanife Yilmaz Cengel"
+    ],
+    "expected_author_emails": [
+      "v-karabulut@hotmail.com"
+    ],
+    "expected_matches": {
+      "Vahap Karabulut": "v-karabulut@hotmail.com"
+    },
+    "forbidden_emails": [],
+    "notes": "Corresponding author line + Turkish diacritics"
+  },
+  {
+    "id": "percepta_198",
+    "pdf_file": "28dc8afe69704531a34f263b8e71f69c3b0da318af1ca4a4930be2589e743f07.pdf",
+    "authors": [
+      "Silvia Cordeiro Nassif"
+    ],
+    "expected_author_emails": [
+      "scnassif@unicamp.br"
+    ],
+    "expected_matches": {
+      "Silvia Cordeiro Nassif": "scnassif@unicamp.br"
+    },
+    "forbidden_emails": [],
+    "notes": "Single author with initials email scnassif@"
+  },
+  {
+    "id": "pucp_30112",
+    "pdf_file": "308ad436d820ae3f3967538b104be8017bcf62be158ff9a8529a35a1ee746426.pdf",
+    "authors": [
+      "Larissa Forni dos Santos",
+      "Gracielle Malheiro dos Santos",
+      "Pablo Castanho"
+    ],
+    "expected_author_emails": [
+      "larissa.forni@gmail.com"
+    ],
+    "expected_matches": {
+      "Larissa Forni dos Santos": "larissa.forni@gmail.com"
+    },
+    "forbidden_emails": [
+      "faced@work.the"
+    ],
+    "notes": "Correspondence sentence + prose 'at' bug"
+  },
+  {
+    "id": "gaerpsy_43",
+    "pdf_file": "06220bd63c5c569bbf6ee6c62b331b391a3cd0eebb229ae31c2d221dfeff8e24.pdf",
+    "authors": [
+      "Mukuna Kananga Robert"
+    ],
+    "expected_author_emails": [
+      "mukunakr@ufs.ac.za"
+    ],
+    "expected_matches": {
+      "Mukuna Kananga Robert": "mukunakr@ufs.ac.za"
+    },
+    "forbidden_emails": [
+      "portray@school.the",
+      "peers@school.for",
+      "undisciplined@school.the",
+      "performance.learners@school.the"
+    ],
+    "notes": "Single author + 4 bogus prose 'at' emails"
+  },
+  {
+    "id": "anuario_8312",
+    "pdf_file": "da8d6f4b2ee013b128925dd15066019803138a6e96abb56f3634581d799930f4.pdf",
+    "authors": [
+      "Carlos Hernández Blasi",
+      "Amy K. Gardiner",
+      "David F. Bjorklund"
+    ],
+    "expected_author_emails": [
+      "blasi@psi.uji.es",
+      "agardin1@fau.edu",
+      "dbjorklund@fau.edu"
+    ],
+    "expected_matches": {
+      "Carlos Hernández Blasi": "blasi@psi.uji.es",
+      "Amy K. Gardiner": "agardin1@fau.edu",
+      "David F. Bjorklund": "dbjorklund@fau.edu"
+    },
+    "forbidden_emails": [
+      "dbjorklund@fau.edu.original"
+    ],
+    "notes": "3 authors with 3 emails in one paragraph + trailing word glue"
+  },
+  {
+    "id": "pcsp_883",
+    "pdf_file": "1dd265f9e88ac582c5fa40c2718a79dd84c80c67ff614a5cd4229364a3ad91b2.pdf",
+    "authors": [
+      "Daniel B. Fishman"
+    ],
+    "expected_author_emails": [
+      "dfish96198@aol.com"
+    ],
+    "expected_matches": {
+      "Daniel B. Fishman": "dfish96198@aol.com"
+    },
+    "forbidden_emails": [
+      "function@work.however"
+    ],
+    "notes": "Single author + prose 'at' bug"
+  },
+  {
+    "id": "intuisi_21707",
+    "pdf_file": "1b6bfcf92118b51aadc8e15d5503fd7d374edf34cddb9931cadd3758daa6a332.pdf",
+    "authors": [
+      "Shanty Sudarji",
+      "Benedicta Prihatin Dwi Riyanti",
+      "Rayini Dahesihsari"
+    ],
+    "expected_author_emails": [
+      "shanty.202100130005@student.atmajaya.ac.id"
+    ],
+    "expected_matches": {
+      "Shanty Sudarji": "shanty.202100130005@student.atmajaya.ac.id"
+    },
+    "forbidden_emails": [
+      "well-being@work.discriminant",
+      "engagedscholarship@csu.https"
+    ],
+    "notes": "Prose 'at' bug + EngagedScholarship@CSU reference artifact"
+  },
+  {
+    "id": "ehps_3380",
+    "pdf_file": "1e483f6bc6ed214a49121f56c8df1548c175297dcd1ffcd363d702cd0a3cb64c.pdf",
+    "authors": [
+      "Karoline Villinger",
+      "Deborah R. Wahl",
+      "Luka J. Debbeler",
+      "Julia E. Koller",
+      "Isabel Brünecke",
+      "Nadine C. Lages",
+      "Harald T. Schupp",
+      "Britta Renner"
+    ],
+    "expected_author_emails": [
+      "karoline.villinger@uni-konstanz.de",
+      "deborah.wahl@uni-konstanz.de",
+      "luka-johanna.debbeler@uni-konstanz.de",
+      "julia.koller@uni-konstanz.de",
+      "isabel.bruenecke@uni-konstanz.de",
+      "nadine.lages@uni-konstanz.de",
+      "harald.schupp@uni-konstanz.de",
+      "britta.renner@uni-konstanz.de"
+    ],
+    "expected_matches": {
+      "Karoline Villinger": "karoline.villinger@uni-konstanz.de",
+      "Deborah R. Wahl": "deborah.wahl@uni-konstanz.de",
+      "Luka J. Debbeler": "luka-johanna.debbeler@uni-konstanz.de",
+      "Julia E. Koller": "julia.koller@uni-konstanz.de",
+      "Isabel Brünecke": "isabel.bruenecke@uni-konstanz.de",
+      "Nadine C. Lages": "nadine.lages@uni-konstanz.de",
+      "Harald T. Schupp": "harald.schupp@uni-konstanz.de",
+      "Britta Renner": "britta.renner@uni-konstanz.de"
+    },
+    "forbidden_emails": [
+      "nadine.lages@uni-konstanz.dekonstanz.de",
+      "harald.schupp@uni-konstanz.dedeborah.wahl",
+      "britta.renner@uni-konstanz.dekonstanz.de",
+      "germanyjulia.koller@uni-konstanz.de",
+      "germanyisabel.bruenecke@uni-konstanz.de"
+    ],
+    "notes": "2-column page 18 contact block + wrapped domains after hyphen + German umlaut"
+  },
+  {
+    "id": "pucp_31236",
+    "pdf_file": "53fd68c32008973cc8d312790a2d903a9b93b1c60c46aa32b4a426dc53e492bc.pdf",
+    "authors": [
+      "Jaime Barrientos",
+      "Jose L. Saiz",
+      "Beatriz Pérez-Sánchez",
+      "Mónica Guzmán-González",
+      "Manuel Cárdenas-Castro",
+      "Bladimir Avilés"
+    ],
+    "expected_author_emails": [
+      "puertomontt1972@hotmail.com"
+    ],
+    "expected_matches": {
+      "Jaime Barrientos": "puertomontt1972@hotmail.com"
+    },
+    "forbidden_emails": [
+      "montt1972@hotmail.com"
+    ],
+    "notes": "Hyphen-wrapped local part confirmed by mailto: link"
+  }
+]
