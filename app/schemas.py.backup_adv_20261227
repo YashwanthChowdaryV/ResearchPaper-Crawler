@@ -1,0 +1,28 @@
+from pydantic import BaseModel, Field, HttpUrl
+from typing import Any
+
+class CrawlRequest(BaseModel):
+    journal_url: HttpUrl
+    keyword: str = Field(min_length=1, max_length=200)
+    max_pages: int | None = Field(default=None, ge=1, le=1000)
+    max_pdfs: int | None = Field(default=None, ge=1, le=2000)
+    use_browser_fallback: bool = True
+
+class CrawlResponse(BaseModel):
+    job_id: str
+    status: str
+    message: str
+
+class Evidence(BaseModel):
+    field: str
+    value: str
+    pdf_url: str
+    page: int | None = None
+    evidence_text: str | None = None
+    detection_method: str
+    confidence: float
+
+class HealthResponse(BaseModel):
+    status: str
+    firebase_configured: bool
+    grobid_configured: bool

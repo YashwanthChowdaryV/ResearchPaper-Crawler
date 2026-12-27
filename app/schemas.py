@@ -7,6 +7,8 @@ class CrawlRequest(BaseModel):
     max_pages: int | None = Field(default=None, ge=1, le=1000)
     max_pdfs: int | None = Field(default=None, ge=1, le=2000)
     use_browser_fallback: bool = True
+    force_reprocess: bool = False
+    skip_existing: bool = False
 
 class CrawlResponse(BaseModel):
     job_id: str
@@ -26,3 +28,13 @@ class HealthResponse(BaseModel):
     status: str
     firebase_configured: bool
     grobid_configured: bool
+
+
+class PublisherCrawlRequest(BaseModel):
+    journal_url: HttpUrl
+    keyword: str = Field(default="", max_length=200)
+    max_pages: int | None = Field(default=2, ge=1, le=200)
+    max_pdfs: int | None = Field(default=5, ge=1, le=500)
+    download_pdfs: bool = True
+    persist_to_firestore: bool = True
+    enable_public_api_fallback: bool = True
