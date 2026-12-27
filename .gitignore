@@ -8,8 +8,15 @@ __pycache__/
 serviceAccount*.json
 firebase-credentials*.json
 *.log
+logs/
 downloads/
 temp/
+*.lock
+*.tmp
+.adapter_profiles_*.tmp
+.publisher_profiles_*.tmp
+data/publisher_profiles.json
+data/pdfs/*.pdf
 .pytest_cache/
 .mypy_cache/
 .idea/
