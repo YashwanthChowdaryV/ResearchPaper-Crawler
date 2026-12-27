@@ -1,12 +1,15 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import re
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
+
+from app.author_email_extractor import is_editorial_email, is_suspicious_email
 
 
 DOI_RE = re.compile(
@@ -40,11 +43,146 @@ def clean_text(value: Any) -> str:
     if not isinstance(value, str):
         value = str(value)
 
+    value = html_lib.unescape(value)
     value = value.replace("\u00a0", " ")
     value = value.replace("\u200b", "")
     value = value.replace("\ufeff", "")
 
     return WHITESPACE_RE.sub(" ", value).strip()
+
+
+def _split_html_author_string(value: str) -> list[str]:
+    """Split semicolon/conjunction/pipe-delimited HTML author strings safely
+    without breaking single 'Last, First' values or Unicode names."""
+    cleaned = clean_text(value)
+    if not cleaned:
+        return []
+    # Explicit multi-author separators: semicolon, vertical bar, bullet, newline
+    if re.search(r"[;|•·\n]", cleaned):
+        parts = [clean_text(p) for p in re.split(r"[;|•·\n]+", cleaned)]
+        return [p for p in parts if p]
+    # Conjunction between two multi-token names (e.g., "Alice Smith and Bob Jones")
+    if re.search(r"\s+(?:and|&|و)\s+", cleaned, re.IGNORECASE):
+        parts = [clean_text(p) for p in re.split(r"\s+(?:and|&|و)\s+", cleaned, flags=re.IGNORECASE)]
+        if len(parts) >= 2 and all(len(p.split()) >= 2 for p in parts):
+            return parts
+    # Multiple comma-separated full names (3+ chunks, each 2+ words)
+    comma_parts = [clean_text(p) for p in cleaned.split(",") if clean_text(p)]
+    if len(comma_parts) >= 3 and all(len(p.split()) >= 2 for p in comma_parts):
+        return comma_parts
+    # Single "Last, First" or single full name — preserve as-is.
+    return [cleaned]
+
+
+def _normalize_html_author_list(values: list[str]) -> list[str]:
+    out: list[str] = []
+    for v in values:
+        out.extend(_split_html_author_string(v))
+    return unique(out)
+
+
+def _extract_dom_metadata(soup: BeautifulSoup) -> dict[str, Any]:
+    """Extract OJS 3.x and OJS 2.x DOM fallbacks when meta tags are absent."""
+    dom: dict[str, Any] = {
+        "title": None,
+        "title_source": None,
+        "authors": [],
+        "authors_source": None,
+        "affiliations": [],
+        "orcids": [],
+        "doi": None,
+        "doi_source": None,
+        "publication_date": None,
+        "abstract": None,
+    }
+
+    # --- Title: OJS 3.x then OJS 2.x ---
+    for selector, src in (
+        (".obj_article_details h1.page_title", "OJS3_DOM"),
+        ("h1.page_title", "OJS3_DOM"),
+        ("#articleTitle h3", "OJS2_DOM"),
+        ("#articleTitle h2", "OJS2_DOM"),
+        ("#articleTitle h1", "OJS2_DOM"),
+        ("#articleTitle", "OJS2_DOM"),
+    ):
+        el = soup.select_one(selector)
+        if el:
+            txt = clean_text(el.get_text(" ", strip=True))
+            if txt and len(txt) >= 5:
+                dom["title"] = txt
+                dom["title_source"] = src
+                break
+
+    # --- Authors: OJS 3.x (.item.authors) then OJS 2.x (#authorString) ---
+    ojs3_author_nodes = soup.select(".obj_article_details .item.authors li, .item.authors ul.authors li")
+    if not ojs3_author_nodes:
+        ojs3_names = soup.select(".item.authors .name")
+        if ojs3_names:
+            dom["authors"] = unique([clean_text(n.get_text(" ", strip=True)) for n in ojs3_names])
+            dom["authors_source"] = "OJS3_DOM"
+    else:
+        names = []
+        affs = []
+        orcids = []
+        for li in ojs3_author_nodes:
+            name_el = li.select_one(".name")
+            if name_el:
+                names.append(clean_text(name_el.get_text(" ", strip=True)))
+            aff_el = li.select_one(".affiliation")
+            if aff_el:
+                affs.append(clean_text(aff_el.get_text(" ", strip=True)))
+            orcid_el = li.select_one(".orcid a[href], a[href*='orcid.org']")
+            if orcid_el:
+                orcid_val = normalize_orcid(orcid_el.get("href") or orcid_el.get_text())
+                if orcid_val:
+                    orcids.append(orcid_val)
+        dom["authors"] = unique(names)
+        dom["affiliations"] = unique(affs)
+        dom["orcids"] = unique(orcids)
+        if dom["authors"]:
+            dom["authors_source"] = "OJS3_DOM"
+
+    if not dom["authors"]:
+        author_str_el = soup.select_one("#authorString")
+        if author_str_el:
+            raw_authors = clean_text(author_str_el.get_text(" ", strip=True))
+            dom["authors"] = _split_html_author_string(raw_authors)
+            if dom["authors"]:
+                dom["authors_source"] = "OJS2_DOM"
+
+    # --- DOI: OJS 3.x then OJS 2.x ---
+    for selector, src in (
+        (".item.doi a[href], .item.doi .value", "OJS3_DOM"),
+        ("#articleDOI a, #articleDOI", "OJS2_DOM"),
+        ('a[id*="doi"]', "OJS2_DOM"),
+    ):
+        el = soup.select_one(selector)
+        if el:
+            cand = el.get("href") or el.get_text(" ", strip=True)
+            doi = normalize_doi(cand)
+            if doi:
+                dom["doi"] = doi
+                dom["doi_source"] = src
+                break
+
+    # --- Publication date: OJS 3.x ---
+    pub_el = soup.select_one(".item.published .value")
+    if pub_el:
+        txt = clean_text(pub_el.get_text(" ", strip=True))
+        if _extract_year(txt):
+            dom["publication_date"] = txt
+
+    # --- Abstract: OJS 3.x then OJS 2.x ---
+    for selector in (".item.abstract", "#articleAbstract div", "#articleAbstract"):
+        el = soup.select_one(selector)
+        if el:
+            txt = clean_text(el.get_text(" ", strip=True))
+            txt = re.sub(r"(?i)^abstract\s*:?\s*", "", txt).strip()
+            if len(txt) >= 40:
+                dom["abstract"] = txt
+                break
+
+    return dom
 
 
 def normalize_doi(value: Any) -> str | None:
@@ -321,26 +459,35 @@ def _field(
     source: str,
     confidence: float,
     evidence: Any = None,
+    evidence_detail: str | None = None,
 ) -> dict[str, Any] | None:
     if value is None or value == "" or value == []:
         return None
 
-    return {
+    record: dict[str, Any] = {
         "value": value,
         "source": source,
         "confidence": round(confidence, 3),
         "evidence": evidence if evidence is not None else value,
     }
+    if evidence_detail:
+        record["evidence_detail"] = evidence_detail
+    return record
 
 
 def _first_field(
-    candidates: list[tuple[Any, str, float, Any]],
+    candidates: list[tuple[Any, ...]],
 ) -> dict[str, Any] | None:
-    for value, source, confidence, evidence in candidates:
+    for item in candidates:
+        if len(item) == 5:
+            value, source, confidence, evidence, detail = item
+        else:
+            value, source, confidence, evidence = item
+            detail = None
         if value is None or value == "" or value == []:
             continue
 
-        return _field(value, source, confidence, evidence)
+        return _field(value, source, confidence, evidence, evidence_detail=detail)
 
     return None
 
@@ -448,6 +595,7 @@ def extract_html_metadata(
 
     metadata = collect_meta_tags(soup)
     json_objects = extract_json_ld(soup)
+    dom_meta = _extract_dom_metadata(soup)
 
     fields: dict[str, Any] = {}
 
@@ -460,12 +608,15 @@ def extract_html_metadata(
     citation_titles = _get_values(
         metadata,
         "citation_title",
+        "bepress_citation_title",
     )
 
     dc_titles = _get_values(
         metadata,
         "dc.title",
         "dcterms.title",
+        "eprints.title",
+        "prism.title",
     )
 
     og_titles = _get_values(
@@ -493,21 +644,32 @@ def extract_html_metadata(
             "HTML_CITATION",
             0.99,
             citation_titles[0],
-        ) if citation_titles else (None, "", 0, None),
+            "meta[name=citation_title|bepress_citation_title]",
+        ) if citation_titles else (None, "", 0, None, None),
 
         (
             dc_titles[0],
             "HTML_DUBLIN_CORE",
             0.95,
             dc_titles[0],
-        ) if dc_titles else (None, "", 0, None),
+            "meta[name=dc.title|dcterms.title|eprints.title|prism.title]",
+        ) if dc_titles else (None, "", 0, None, None),
+
+        (
+            dom_meta["title"],
+            dom_meta["title_source"] or "OJS_DOM",
+            0.91,
+            dom_meta["title"],
+            "dom:h1.page_title|#articleTitle",
+        ) if dom_meta.get("title") else (None, "", 0, None, None),
 
         (
             og_titles[0],
             "HTML_OPEN_GRAPH",
             0.88,
             og_titles[0],
-        ) if og_titles else (None, "", 0, None),
+            "meta[property=og:title]",
+        ) if og_titles else (None, "", 0, None, None),
     ])
 
     # Generic title is deliberately last. It may be the journal
@@ -531,8 +693,10 @@ def extract_html_metadata(
     for value in _get_values(
         metadata,
         "citation_doi",
+        "bepress_citation_doi",
         "dc.identifier",
         "dcterms.identifier",
+        "eprints.id_number",
         "prism.doi",
     ):
         doi = normalize_doi(value)
@@ -544,6 +708,14 @@ def extract_html_metadata(
                 0.99,
                 value,
             ))
+
+    if dom_meta.get("doi"):
+        doi_candidates.append((
+            dom_meta["doi"],
+            dom_meta["doi_source"] or "OJS_DOM",
+            0.93,
+            dom_meta["doi"],
+        ))
 
     for item in json_objects:
         if not _is_scholarly_json(item):
@@ -574,16 +746,18 @@ def extract_html_metadata(
     # Authors
     # -------------------------------------------------------------
 
-    citation_authors = _get_values(
+    citation_authors = _normalize_html_author_list(_get_values(
         metadata,
         "citation_author",
-    )
+        "bepress_citation_author",
+    ))
 
-    dc_authors = _get_values(
+    dc_authors = _normalize_html_author_list(_get_values(
         metadata,
         "dc.creator",
         "dcterms.creator",
-    )
+        "eprints.creators_name",
+    ))
 
     json_authors, json_affiliations, json_orcids = (
         _extract_author_objects(json_objects)
@@ -597,6 +771,7 @@ def extract_html_metadata(
             "HTML_CITATION",
             0.99,
             citation_authors,
+            "meta[name=citation_author|bepress_citation_author]",
         ))
 
     if dc_authors:
@@ -605,6 +780,7 @@ def extract_html_metadata(
             "HTML_DUBLIN_CORE",
             0.93,
             dc_authors,
+            "meta[name=dc.creator|dcterms.creator|eprints.creators_name]",
         ))
 
     if json_authors:
@@ -613,6 +789,16 @@ def extract_html_metadata(
             "JSON_LD",
             0.92,
             json_authors,
+            "script[type=application/ld+json]",
+        ))
+
+    if dom_meta.get("authors"):
+        author_candidates.append((
+            dom_meta["authors"],
+            dom_meta["authors_source"] or "OJS_DOM",
+            0.90,
+            dom_meta["authors"],
+            "dom:.item.authors|#authorString",
         ))
 
     fields["authors"] = _first_field(author_candidates)
@@ -660,6 +846,14 @@ def extract_html_metadata(
                 value,
             ))
 
+    if dom_meta.get("abstract"):
+        abstract_candidates.append((
+            dom_meta["abstract"],
+            "OJS_DOM",
+            0.88,
+            dom_meta["abstract"],
+        ))
+
     fields["abstract"] = _first_field(abstract_candidates)
 
     # -------------------------------------------------------------
@@ -704,6 +898,14 @@ def extract_html_metadata(
                 0.92,
                 value,
             ))
+
+    if dom_meta.get("publication_date"):
+        date_candidates.append((
+            dom_meta["publication_date"],
+            "OJS_DOM",
+            0.88,
+            dom_meta["publication_date"],
+        ))
 
     fields["publication_date"] = _first_field(date_candidates)
 
@@ -835,11 +1037,12 @@ def extract_html_metadata(
     # Affiliations
     # -------------------------------------------------------------
 
-    affiliations = list(json_affiliations)
+    affiliations = list(json_affiliations) + list(dom_meta.get("affiliations") or [])
 
     affiliations.extend(_get_values(
         metadata,
         "citation_author_institution",
+        "bepress_citation_author_institution",
         "dc.contributor.affiliation",
     ))
 
@@ -856,7 +1059,7 @@ def extract_html_metadata(
     # ORCID
     # -------------------------------------------------------------
 
-    orcids = list(json_orcids)
+    orcids = list(json_orcids) + list(dom_meta.get("orcids") or [])
 
     for value in _get_values(
         metadata,
@@ -903,11 +1106,18 @@ def extract_html_metadata(
         href = anchor.get("href", "")
         emails.extend(EMAIL_RE.findall(href))
 
-    # Only collect visible text emails as a lower-confidence fallback.
+    # Only collect visible text emails as a lower-confidence fallback,
+    # filtering editorial/publisher/suspicious addresses.
     page_text = soup.get_text(" ", strip=True)
+    journal_domain = urlparse(page_url).netloc
 
     if not emails:
-        emails.extend(EMAIL_RE.findall(page_text))
+        fallback_emails = [
+            em for em in EMAIL_RE.findall(page_text)
+            if not is_editorial_email(em, journal_domain=journal_domain)
+            and not is_suspicious_email(em)
+        ]
+        emails.extend(fallback_emails)
 
     emails = unique(emails)
 
@@ -916,6 +1126,7 @@ def extract_html_metadata(
         "HTML_META_OR_MAILTO",
         0.88,
         emails,
+        evidence_detail="meta[citation_author_email|dc.creator.email]|a[href^=mailto:]|filtered_text",
     )
 
     # -------------------------------------------------------------

@@ -1,0 +1,152 @@
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import FastAPI, HTTPException, BackgroundTasks
+
+from app.schemas import CrawlRequest, HealthResponse
+from app.config import settings
+from app.firebase_store import store
+from app.ojs import OJSCrawler
+
+
+app = FastAPI(
+    title="Academic PDF Crawler - OJS Engine",
+    version="0.1.0",
+    description="Search-first OJS crawler with archive fallback and PDF-first metadata extraction."
+)
+
+
+def utcnow():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def persist_job_update(job_id: str, updates: dict):
+    current_job = store.get_job(job_id)
+
+    if current_job is None:
+        raise RuntimeError(f"Job {job_id} not found in Firestore")
+
+    current_job.update(updates)
+    store.save_job(current_job)
+
+
+async def run_crawl_job(
+    job_id: str,
+    journal_url: str,
+    keyword: str,
+    max_pages: int,
+    max_pdfs: int,
+):
+    try:
+        persist_job_update(job_id, {
+            "status": "RUNNING",
+            "started_at": utcnow(),
+        })
+
+        async with OJSCrawler() as crawler:
+            result = await crawler.crawl(
+                journal_url=journal_url,
+                keyword=keyword,
+                job_id=job_id,
+                max_pages=max_pages,
+                max_pdfs=max_pdfs,
+            )
+
+        persist_job_update(job_id, {
+            "status": "COMPLETED",
+            "completed_at": utcnow(),
+            "discovered_article_count": result["discovered_article_count"],
+            "matching_pdf_count": result["matching_pdf_count"],
+            "search_status": result["search"]["search_status"],
+        })
+
+    except Exception as exc:
+        try:
+            persist_job_update(job_id, {
+                "status": "FAILED",
+                "completed_at": utcnow(),
+                "error": f"{type(exc).__name__}: {exc}"[:1000],
+            })
+        except Exception as update_error:
+            print(f"[JOB ERROR] Could not update failed job {job_id}: {update_error}")
+
+        print(f"[JOB FAILED] {job_id}: {type(exc).__name__}: {exc}")
+
+
+@app.get("/health", response_model=HealthResponse)
+def health():
+    firebase_ok = bool(
+        settings.firebase_project_id and settings.firebase_storage_bucket
+    )
+
+    return HealthResponse(
+        status="ok",
+        firebase_configured=firebase_ok,
+        grobid_configured=bool(settings.grobid_url)
+    )
+
+
+@app.post("/api/v1/crawl/ojs")
+async def crawl_ojs(
+    request: CrawlRequest,
+    background_tasks: BackgroundTasks,
+):
+    job_id = str(uuid.uuid4())
+
+    journal_url = str(request.journal_url)
+    keyword = request.keyword
+    max_pages = request.max_pages or settings.max_pages_per_crawl
+    max_pdfs = request.max_pdfs or settings.max_pdfs_per_crawl
+
+    job = {
+        "job_id": job_id,
+        "status": "QUEUED",
+        "journal_url": journal_url,
+        "keyword": keyword,
+        "max_pages": max_pages,
+        "max_pdfs": max_pdfs,
+        "created_at": utcnow(),
+    }
+
+    try:
+        store.save_job(job)
+
+        background_tasks.add_task(
+            run_crawl_job,
+            job_id,
+            journal_url,
+            keyword,
+            max_pages,
+            max_pdfs,
+        )
+
+        return {
+            "job_id": job_id,
+            "status": "QUEUED",
+            "message": "Crawl accepted. Check the job status endpoint for progress."
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not start crawl: {type(exc).__name__}: {exc}"
+        )
+
+
+@app.get("/api/v1/jobs/{job_id}")
+def get_crawl_job(job_id: str):
+    try:
+        job = store.get_job(job_id)
+
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+
+        return job
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not retrieve job: {type(exc).__name__}: {exc}"
+        )
