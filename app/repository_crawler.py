@@ -175,8 +175,12 @@ class MedicalRepositoryCrawler:
                     diagnostics["pdf_downloaded"] += 0 if pdf_info.get("duplicate_skipped") else 1
                     diagnostics["pdf_validated"] += 1
                     enrich_record_with_pdf_metadata(rec, pdf_info)
+                    if "preprint_pdf_download_status" in rec:
+                        rec["preprint_pdf_download_status"] = "DUPLICATE_SKIPPED" if pdf_info.get("duplicate_skipped") else "VALID_PDF"
                 else:
                     diagnostics["pdf_failed"] += 1
+                    if "preprint_pdf_download_status" in rec:
+                        rec["preprint_pdf_download_status"] = f"FAILED:{pdf_info.get('failure_reason') or 'FAILED'}"
                     diagnostics["errors"].append({
                         "phase": "pdf_download",
                         "url": pdf_url,

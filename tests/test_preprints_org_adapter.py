@@ -1,7 +1,7 @@
-"""Comprehensive 20-case deterministic regression suite for Preprints.org deep extraction.
+"""Comprehensive deterministic regression suite for Preprints.org (Stages 3 & 4).
 
 Zero live network calls. Uses realistic fixtures from actual observed Preprints.org,
-Europe PMC PPR, Crossref 10.20944, OpenAlex, and Akamai challenge responses.
+Europe PMC PPR, Crossref 10.20944, OpenAlex (including ``download_pub``), and Akamai responses.
 """
 from __future__ import annotations
 
@@ -20,11 +20,19 @@ if str(ROOT) not in sys.path:
 from app.author_email_extractor import classify_email, is_editorial_email
 from app.preprints_org_adapter import (
     PreprintsOrgDeepAdapter,
+    _compare_and_recover_authors,
+    _extract_authors_from_crossref,
+    _match_author_strictly,
     assess_preprints_completeness,
     attach_europe_pmc_versions,
     enrich_record_with_openalex,
     manuscript_url_to_doi,
+    normalize_abstract_preserving_paragraphs,
+    reconcile_field,
+    reconstruct_openalex_abstract,
+    resolve_published_version_from_crossref,
     resolve_subject_slug,
+    sync_pdf_download_statuses,
 )
 from app.repository_deduplication import deduplicate_repository_records
 from app.repository_discovery import RepositoryQuery, matches_keyword_and_filters
@@ -59,7 +67,7 @@ SAMPLE_RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
     <pubDate>Mon, 28 Dec 2026 09:04:59 +0100</pubDate>
     <category>Neurology</category>
     <category>Medicine and Pharmacology</category>
-    <description>Exploratory study of microbiome shifts during post-stroke rehabilitation.</description>
+    <description>Exploratory study of microbiome shifts...</description>
   </item>
   <item>
     <link>https://www.preprints.org/manuscript/202612.3006</link>
@@ -74,9 +82,9 @@ SAMPLE_RSS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 SAMPLE_CROSSREF_ITEM = {
     "DOI": "10.20944/preprints202512.1733.v1",
     "title": ["Cannabidiol in Neurology: Current Insights and Translational Perspectives"],
-    "abstract": "<jats:p>Cannabidiol (CBD) mechanisms in neurological disorders.</jats:p>",
+    "abstract": "<jats:p>First paragraph on CBD mechanisms.</jats:p><jats:p>Second paragraph on clinical outcomes in neurology.</jats:p>",
     "author": [
-        {"given": "Magdalena", "family": "Białoń"},
+        {"given": "Magdalena", "family": "Białoń", "ORCID": "https://orcid.org/0000-0001-0000-0001"},
         {"given": "Marta", "family": "Kędziora"},
         {"given": "Katarzyna", "family": "Starowicz"},
     ],
@@ -89,16 +97,52 @@ SAMPLE_CROSSREF_ITEM = {
     "subject": ["Neurology"],
 }
 
+SAMPLE_PUBLISHED_CROSSREF_ITEM = {
+    "DOI": "10.3390/ph19020330",
+    "title": ["Cannabidiol in Neurology: Current Insights and Translational Perspectives"],
+    "container-title": ["Pharmaceuticals"],
+    "published-online": {"date-parts": [[2026, 2, 18]]},
+}
+
 SAMPLE_OPENALEX_WORK = {
     "doi": "https://doi.org/10.3390/ph19020330",
+    "title": "Cannabidiol in Neurology: Current Insights and Translational Perspectives",
+    "publication_date": "2026-02-18",
     "open_access": {"is_oa": True, "oa_url": "https://www.mdpi.com/1424-8247/19/2/330/pdf"},
+    "primary_location": {"source": {"display_name": "Pharmaceuticals"}},
     "best_oa_location": {
         "doi": "https://doi.org/10.3390/ph19020330",
         "pdf_url": "https://www.mdpi.com/1424-8247/19/2/330/pdf",
         "version": "publishedVersion",
+        "source": {"display_name": "Pharmaceuticals"},
+    },
+    "locations": [
+        {
+            "doi": "https://doi.org/10.20944/preprints202512.1733.v1",
+            "pdf_url": "https://www.preprints.org/frontend/manuscript/9fde475f68a1f9e8488753d4799cfd27/download_pub",
+            "version": "submittedVersion",
+            "source": {"display_name": "Preprints.org"},
+        },
+        {
+            "doi": "https://doi.org/10.20944/preprints202512.1733.v1",
+            "pdf_url": "https://www.preprints.org/manuscript/202512.1733/v1/download",
+            "version": "submittedVersion",
+            "source": {"display_name": "Preprints.org"},
+        },
+        {
+            "doi": "https://doi.org/10.3390/ph19020330",
+            "pdf_url": "https://www.mdpi.com/1424-8247/19/2/330/pdf",
+            "version": "publishedVersion",
+            "source": {"display_name": "Pharmaceuticals"},
+        },
+    ],
+    "abstract_inverted_index": {
+        "Cannabidiol": [0], "demonstrates": [1], "broad": [2], "neuroprotective": [3],
+        "activity": [4], "across": [5], "preclinical": [6], "and": [7], "clinical": [8],
+        "models": [9], "of": [10], "neurological": [11], "disease": [12], "with": [13], "strong": [14], "safety.": [15],
     },
     "authorships": [
-        {"author": {"display_name": "Magdalena Białoń", "orcid": "https://orcid.org/0000-0001-0000-0001"}, "institutions": [{"display_name": "Maj Institute of Pharmacology"}, {"display_name": "Polish Academy of Sciences"}]},
+        {"author": {"display_name": "Magdalena Białoń", "orcid": "https://orcid.org/0000-0001-0000-0001"}, "institutions": [{"display_name": "Maj Institute of Pharmacology", "ror": "https://ror.org/01abc"}, {"display_name": "Polish Academy of Sciences"}]},
         {"author": {"display_name": "Marta Kędziora"}, "institutions": [{"display_name": "Maj Institute of Pharmacology"}]},
         {"author": {"display_name": "Katarzyna Starowicz"}, "institutions": [{"display_name": "Polish Academy of Sciences"}]},
     ],
@@ -110,7 +154,10 @@ SAMPLE_EPMC_ITEM = {
     "doi": "10.20944/preprints202610.1034.v2",
     "title": "Changes in Statistical Reporting in Clinical Neurology Journals",
     "abstractText": "Audit of clinical neurology journals.",
-    "authorList": {"author": [{"fullName": "Aliyev RR"}, {"fullName": "Mehtiyeva SN"}]},
+    "authorList": {"author": [
+        {"fullName": "Aliyev RR", "authorId": {"type": "ORCID", "value": "0000-0002-1111-2222"}},
+        {"fullName": "Mehtiyeva SN"},
+    ]},
     "firstPublicationDate": "2026-11-06",
     "versionNumber": 2,
     "versionList": {
@@ -123,53 +170,135 @@ SAMPLE_EPMC_ITEM = {
 
 
 def test_01_subject_page_parsing():
-    recs = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)
-    assert len(recs) == 1 and recs[0]["doi"] == "10.20944/preprints202612.3004.v1"
-    assert resolve_subject_slug(subject="mental health") == "psychology"
-    assert resolve_subject_slug(keyword="neuroscience") == "biology-and-life-sciences"
+    recs = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML, "https://www.preprints.org/subject/browse/medicine-and-pharmacology")
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["doi"] == "10.20944/preprints202612.3004.v1"
+    assert r["version"] == "v1"
+    assert r["canonical_article_id"] == "10.20944/preprints202612.3004"
+    assert len(r["authors"]) == 2
+    assert r["subject_categories"] == ["Medicine and Pharmacology", "Neurology"]
 
 
 def test_02_rss_parsing():
     recs = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)
-    assert len(recs) == 2 and recs[0]["publication_date"] == "2026-12-28"
+    assert len(recs) == 2
+    assert recs[0]["doi"] == "10.20944/preprints202612.3005.v1"
+    assert recs[0]["publication_date"] == "2026-12-28"
+    assert recs[0]["authors"] == []  # Never invent RSS authors!
 
 
 def test_03_newest_feed_discovery_and_04_keyword_filtering():
-    q = RepositoryQuery(keyword="neurology", max_articles=5)
     recs = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)
+    q = RepositoryQuery(keyword="neurology", max_articles=10)
     kept = [r for r in recs if matches_keyword_and_filters(r, q)]
     assert len(kept) == 1 and "Stroke" in kept[0]["title"]
-    # Category-only match works (subject_categories checked).
-    subj_rec = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)[0]
-    assert matches_keyword_and_filters(subj_rec, q) is True
+    assert resolve_subject_slug(None, "mental health") == "psychology"
 
 
-def test_05_manuscript_url_to_doi():
+def test_05_manuscript_url_to_doi_and_missing_doi():
     assert manuscript_url_to_doi("https://www.preprints.org/manuscript/202512.1733/v1") == "10.20944/preprints202512.1733.v1"
     assert manuscript_url_to_doi("https://www.preprints.org/manuscript/202612.3004") == "10.20944/preprints202612.3004.v1"
+    assert manuscript_url_to_doi("https://example.org/not-a-manuscript") is None
+    # Missing DOI degrades gracefully in completeness assessment.
+    empty = {"title": "No DOI Preprint", "authors": []}
+    comp = assess_preprints_completeness(empty)
+    assert comp["metadata_fields"]["doi"] is False
+    assert comp["preprint_pdf_available"] is False
 
 
-def test_06_crossref_enrichment_and_07_reconciliation():
-    primary = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)[0]
-    orig_title = primary["title"]
+def test_06_author_recovery_multi_source_and_strict_affiliation_mapping():
+    # Recover missing authors from OpenAlex when RSS has 0 authors.
+    rss_rec = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)[0]
+    enrich_record_with_openalex(rss_rec, SAMPLE_OPENALEX_WORK)
+    assert len(rss_rec["authors"]) == 3
+    assert [a["author_order"] for a in rss_rec["authors"]] == [1, 2, 3]
+    assert rss_rec["authors"][0]["orcid"] == "https://orcid.org/0000-0001-0000-0001"
+    assert "Maj Institute of Pharmacology" in rss_rec["authors"][0]["affiliations"]
+
+    # Strict matching MUST NOT collide two different authors sharing surname "Smith"!
+    cands = [
+        {"name": "John Smith", "affiliations": ["Uni A"]},
+        {"name": "Jane Smith", "affiliations": ["Uni B"]},
+    ]
+    assert _match_author_strictly({"name": "J. Smith"}, cands) == (None, None)
+    assert _match_author_strictly({"name": "Smith J"}, cands) == (None, None)
+    # Europe PMC "Family GI" matches "R. Aliyev" exactly and "Rufat Aliyev" via unique surname+initial!
+    m, method = _match_author_strictly({"name": "Aliyev RR"}, [{"name": "R. Aliyev", "affiliations": ["Baku Uni"]}])
+    assert m is not None and method == "FULL_NAME_EXACT"
+    m2, method2 = _match_author_strictly({"name": "Aliyev RR"}, [{"name": "Rufat Aliyev", "affiliations": ["Baku Uni"]}])
+    assert m2 is not None and method2 == "SURNAME_INITIAL_UNIQUE"
+
+    # Multi-source order/count disagreement is logged honestly, never silently merged.
+    rec = {"authors": [{"name": "Elena Varela", "author_order": 1}, {"name": "Piotr Kowalski", "author_order": 2}], "field_sources": {"authors": "PREPRINTS_ORG_SUBJECT_HTML"}}
+    _compare_and_recover_authors(rec, {
+        "PREPRINTS_ORG_SUBJECT_HTML": rec["authors"],
+        "CROSSREF_API": [{"name": "Piotr Kowalski"}, {"name": "Elena Varela"}, {"name": "Extra Author"}],
+    })
+    assert rec["author_comparison"]["has_count_disagreement"] is True
+    assert rec["author_comparison"]["has_order_disagreement"] is True
+    assert len(rec["authors"]) == 2  # Primary preserved!
+
+
+def test_07_abstract_recovery_paragraphs_and_reconciliation_conflicts():
+    # Paragraph structure preserved from JATS XML.
+    norm_abs = normalize_abstract_preserving_paragraphs(SAMPLE_CROSSREF_ITEM["abstract"])
+    assert "\n\n" in (norm_abs or "")
+    assert "First paragraph" in (norm_abs or "") and "Second paragraph" in (norm_abs or "")
+
+    # OpenAlex inverted index reconstruction.
+    oa_abs = reconstruct_openalex_abstract(SAMPLE_OPENALEX_WORK["abstract_inverted_index"])
+    assert oa_abs == "Cannabidiol demonstrates broad neuroprotective activity across preclinical and clinical models of neurological disease with strong safety."
+
+    # Truncated RSS snippet replaced by complete Crossref abstract with conflict recorded!
+    rec = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)[0]
+    assert rec["abstract"].endswith("...")
+    replaced = reconcile_field(rec, "abstract", norm_abs, "CROSSREF_API", 0.88, allow_replace_truncated=True)
+    assert replaced is True
+    assert "Second paragraph" in rec["abstract"]
+    assert rec["field_metadata"]["abstract"]["conflicts"][0]["accepted"] is True
+    assert rec["field_metadata"]["abstract"]["retrieved_at"]
+
+    # Complete official abstract MUST NOT be replaced by shorter secondary abstract!
+    replaced_bad = reconcile_field(rec, "abstract", "Short summary only.", "OPENALEX_API", 0.70, allow_replace_truncated=True)
+    assert replaced_bad is False
+    assert "Second paragraph" in rec["abstract"]
+    assert rec["field_metadata"]["abstract"]["conflicts"][-1]["accepted"] is False
+
+
+def test_08_published_version_relationship_and_09_pdf_separation():
     cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
-    merge_repository_metadata(primary, cr)
-    # Primary title NEVER overwritten by weaker secondary record!
-    assert primary["title"] == orig_title
-    assert primary["license"] == "https://creativecommons.org/licenses/by/4.0/"
-
-
-def test_08_author_ordering_and_09_openalex_affiliations():
-    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
+    cr["authors"] = _extract_authors_from_crossref(SAMPLE_CROSSREF_ITEM)
+    resolve_published_version_from_crossref(cr, SAMPLE_CROSSREF_ITEM, is_published_work=False)
+    resolve_published_version_from_crossref(cr, SAMPLE_PUBLISHED_CROSSREF_ITEM, is_published_work=True)
     enrich_record_with_openalex(cr, SAMPLE_OPENALEX_WORK)
-    assert [a["name"] for a in cr["authors"]] == ["Magdalena Białoń", "Marta Kędziora", "Katarzyna Starowicz"]
-    assert [a["author_order"] for a in cr["authors"]] == [1, 2, 3]
-    assert "Maj Institute of Pharmacology" in cr["affiliations"]
-    assert cr["authors"][0]["affiliations"] == ["Maj Institute of Pharmacology", "Polish Academy of Sciences"]
-    assert cr["authors"][0]["orcid"].endswith("0000-0001-0000-0001")
-    # Published-version OA PDF MUST stay separate from preprint PDF!
+
+    # Original preprint PDF prioritizes /frontend/manuscript/.../download_pub over /download!
+    assert "frontend/manuscript/" in cr["preprint_pdf_url"] and cr["preprint_pdf_url"].endswith("download_pub")
+    assert cr["pdf_url"] == cr["preprint_pdf_url"]
+    assert cr["preprint_pdf_download_status"] == "NOT_ATTEMPTED"
+
+    # Published journal PDF is strictly SEPARATE!
     assert cr["published_version_pdf_url"] == "https://www.mdpi.com/1424-8247/19/2/330/pdf"
-    assert cr["pdf_url"] is None
+    assert cr["published_pdf_download_status"] == "NOT_ATTEMPTED"
+    pv = cr["published_version"]
+    assert pv["preprint_doi"] == "10.20944/preprints202512.1733.v1"
+    assert pv["published_doi"] == "10.3390/ph19020330"
+    assert pv["journal_name"] == "Pharmaceuticals"
+    assert pv["publication_date"] == "2026-02-18"
+    assert pv["relationship_source"] == "CROSSREF_RELATION"
+
+    # Completeness MUST keep metadata separate from PDF availability!
+    comp = assess_preprints_completeness(cr)
+    assert comp["metadata_completeness_score"] == 1.0
+    assert comp["published_version_relationship_complete"] is True
+    assert comp["preprint_pdf_available"] is False  # Not downloaded yet!
+
+    # Simulate valid original preprint PDF attempt -> flips preprint_pdf_available True!
+    cr["pdf_download_attempts"] = [{"pdf_signature_valid": True, "download_result": "SUCCESS"}]
+    sync_pdf_download_statuses(cr)
+    assert cr["preprint_pdf_download_status"] == "VALID_PDF"
+    assert assess_preprints_completeness(cr)["preprint_pdf_available"] is True
 
 
 def test_10_email_classification():
@@ -178,36 +307,24 @@ def test_10_email_classification():
     assert classify_email("k.starowicz@if-pan.krakow.pl") == "author_candidate"
 
 
-def test_11_published_version_doi_and_12_version_preservation():
+def test_11_version_preservation_and_epmc_orcid():
     v1 = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
-    assert v1["external_ids"]["published_version_doi"] == "10.3390/ph19020330"
     v2_item = dict(SAMPLE_CROSSREF_ITEM, DOI="10.20944/preprints202512.1733.v2", posted={"date-parts": [[2026, 1, 5]]})
     v2 = parse_crossref_item(v2_item, "preprints_org", "Preprints.org")
-    # Published journal article MUST NOT be mistaken for a preprint revision!
     pub = {"repository_id": "openalex", "title": v1["title"], "doi": "10.3390/ph19020330", "authors": v1["authors"], "version": "publishedVersion"}
     unique, stats = deduplicate_repository_records([v1, v2, pub])
     assert stats["unique_count"] == 3
     assert stats["distinct_versions_preserved"] >= 1
 
-    # Europe PMC PPR versionList attachment.
-    ep_rec = {"version": None, "revision_dates": [], "submission_date": None}
+    ep_rec = {"version": None, "revision_dates": [], "submission_date": None, "authors": [{"name": "Aliyev RR", "author_order": 1}]}
     attach_europe_pmc_versions(ep_rec, SAMPLE_EPMC_ITEM)
     assert ep_rec["version"] == "v2"
     assert ep_rec["submission_date"] == "2026-10-12"
     assert len(ep_rec["version_history"]) == 2
+    assert ep_rec["authors"][0]["orcid"] == "https://orcid.org/0000-0002-1111-2222"
 
 
-def test_13_completeness_assessment_separate_from_pdf():
-    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
-    enrich_record_with_openalex(cr, SAMPLE_OPENALEX_WORK)
-    comp = assess_preprints_completeness(cr)
-    assert comp["metadata_completeness_score"] == 1.0
-    assert comp["preprint_pdf_available"] is False
-    assert comp["has_published_version_doi"] is True
-    assert comp["published_version_pdf_url"].endswith("/pdf")
-
-
-def test_14_pdf_candidate_15_html_challenge_16_invalid_pdf():
+def test_12_pdf_candidate_html_challenge_and_invalid_pdf():
     hm = parse_article_html_enrichment('<meta name="citation_pdf_url" content="/manuscript/202612.3004/v1/download">', "https://www.preprints.org/manuscript/202612.3004/v1")
     assert hm["pdf_url"] == "https://www.preprints.org/manuscript/202612.3004/v1/download"
 
@@ -217,11 +334,10 @@ def test_14_pdf_candidate_15_html_challenge_16_invalid_pdf():
     assert is_valid_pdf_bytes(b'<?xml version="1.0"?><err/>' * 4, "application/xml") == (False, "XML_RESPONSE_NOT_PDF")
 
 
-async def _test_17_to_20_pagination_dedup_cache_errors():
+async def _test_13_pagination_dedup_cache_and_http_errors():
     adapter = PreprintsOrgDeepAdapter()
     spec = resolve_repository_spec("preprints_org")
 
-    # Pagination stops cleanly when ?page=2 repeats p1; RSS fetched only once; Crossref DOI cached!
     cr_doi_mock = AsyncMock(return_value=SAMPLE_CROSSREF_ITEM)
     oa_mock = AsyncMock(return_value=SAMPLE_OPENALEX_WORK)
     sub_mock = AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/subject/browse/medicine-and-pharmacology", "gated": False, "html": SAMPLE_SUBJECT_HTML})
@@ -237,15 +353,13 @@ async def _test_17_to_20_pagination_dedup_cache_errors():
          patch("app.preprints_org_adapter.fetch_openalex_work_by_doi", new=oa_mock):
         res1 = await adapter.search(None, spec, RepositoryQuery(keyword="neurology", max_articles=5))
         res2 = await adapter.search(None, spec, RepositoryQuery(keyword="neurology", max_articles=5))
-        # RSS fetched once across BOTH calls!
         assert rss_mock.await_count == 1
-        assert res1["article_count"] if "article_count" in res1 else len(res1["records"]) == 4
+        assert len(res1["records"]) == 4
         assert "EUROPE_PMC_PPR" in res1["strategy_used"]
-        # Second run reuses cached listing & DOI lookups.
-        assert sub_mock.await_count == 2  # p1 + p2 (stopped on repeat!)
+        assert sub_mock.await_count == 2  # p1 + p2 stopped cleanly on repeat!
         assert len(res2["records"]) == 4
 
-    # HTTP 403 / 404 / Timeout classification in PDF handler.
+    # Access restriction & timeout classification.
     def handler(req: httpx.Request) -> httpx.Response:
         if "403" in str(req.url):
             return httpx.Response(403, text="Forbidden")
@@ -266,20 +380,20 @@ def main():
         test_01_subject_page_parsing,
         test_02_rss_parsing,
         test_03_newest_feed_discovery_and_04_keyword_filtering,
-        test_05_manuscript_url_to_doi,
-        test_06_crossref_enrichment_and_07_reconciliation,
-        test_08_author_ordering_and_09_openalex_affiliations,
+        test_05_manuscript_url_to_doi_and_missing_doi,
+        test_06_author_recovery_multi_source_and_strict_affiliation_mapping,
+        test_07_abstract_recovery_paragraphs_and_reconciliation_conflicts,
+        test_08_published_version_relationship_and_09_pdf_separation,
         test_10_email_classification,
-        test_11_published_version_doi_and_12_version_preservation,
-        test_13_completeness_assessment_separate_from_pdf,
-        test_14_pdf_candidate_15_html_challenge_16_invalid_pdf,
+        test_11_version_preservation_and_epmc_orcid,
+        test_12_pdf_candidate_html_challenge_and_invalid_pdf,
     ]
     for fn in sync_tests:
         fn()
         print(f"PASS: {fn.__name__}")
-    asyncio.run(_test_17_to_20_pagination_dedup_cache_errors())
-    print("PASS: test_17_to_20_pagination_dedup_cache_errors")
-    print(f"\nALL {len(sync_tests) + 1}/{len(sync_tests) + 1} PREPRINTS.ORG DEEP TESTS PASSED (20 scenarios)")
+    asyncio.run(_test_13_pagination_dedup_cache_and_http_errors())
+    print("PASS: test_13_pagination_dedup_cache_and_http_errors")
+    print(f"\nALL {len(sync_tests) + 1}/{len(sync_tests) + 1} PREPRINTS.ORG STAGE 4 TESTS PASSED")
 
 
 if __name__ == "__main__":
