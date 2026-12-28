@@ -36,7 +36,9 @@ INVALID_TLDS = {
 
 EDITORIAL_LOCAL_EXACT = {
     "editor", "editors", "editorial", "editorinchief", "chiefeditor",
-    "managingeditor", "support", "info", "contact", "kontakt", "contacto",
+    "chief.editor", "chief-editor", "chief_editor", "editor.in.chief",
+    "managingeditor", "managing.editor", "managing-editor",
+    "support", "info", "contact", "kontakt", "contacto",
     "admin", "administrator", "webmaster", "office", "editorialoffice",
     "publicaciones", "redaccion", "comunicacion", "secretaria", "secretaire",
     "permissions", "subscriptions", "subscription", "sales", "marketing",
@@ -46,7 +48,7 @@ EDITORIAL_LOCAL_EXACT = {
     "production", "copyright", "reprints", "submission", "submissions",
     "manuscript", "manuscripts", "review", "reviews", "ethics", "privacy",
     "verlag", "psy_research", "psihologijske_teme", "suksma",
-    "redacao", "secretariat", "editorialoffice", "subscriptions",
+    "redacao", "secretariat",
 }
 
 EDITORIAL_LOCAL_PREFIXES = (
@@ -158,12 +160,20 @@ def is_editorial_email(email: str, journal_domain: str | None = None) -> bool:
         if local_cf.startswith(("rev", "journal", "editor")):
             if local_cf.startswith(("revista", "revpsico", "rev.", "rev-", "journal", "editor")):
                 return True
+    # e.g., southsudanmedicaljournal@gmail.com (generic journal inbox ending in "journal")
+    if re.search(r"(?:medical|research|open|health|science|psychology|psychiatry)?journal$", local_cf) and len(local_cf) >= 10:
+        return True
     if journal_domain:
         jdom = journal_domain.casefold().lstrip("www.")
-        if domain.lstrip("www.") == jdom and any(
-            tok in local_cf for tok in ("editor", "journal", "revista", "support", "info", "admin", "office", "contact", "publicac", "secretar", "verlag")
-        ):
-            return True
+        jlabel = jdom.split(".", 1)[0]
+        if domain.lstrip("www.") == jdom:
+            if any(
+                tok in local_cf for tok in ("editor", "journal", "revista", "support", "info", "admin", "office", "contact", "publicac", "secretar", "verlag")
+            ):
+                return True
+            # Exact journal acronym/label inbox on its own domain (e.g. reesme@reesme.com, mppt@mppt.hu).
+            if len(jlabel) >= 3 and local_cf == jlabel:
+                return True
     return False
 
 

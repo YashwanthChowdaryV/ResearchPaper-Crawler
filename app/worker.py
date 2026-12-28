@@ -90,6 +90,57 @@ async def run_job(args):
             )
             return
 
+        if engine == "custom_archive":
+            from app.custom_archive_crawler import CustomArchiveCrawler
+
+            persist_to_firestore = not bool(getattr(args, "dry_run", False))
+            download_pdfs = not bool(getattr(args, "no_download_pdfs", False))
+
+            async with CustomArchiveCrawler() as ca_crawler:
+                result = await ca_crawler.crawl(
+                    start_url=args.journal_url,
+                    keyword=args.keyword,
+                    job_id=job_id,
+                    max_pages=args.max_pages,
+                    max_pdfs=args.max_pdfs,
+                    persist_to_firestore=persist_to_firestore,
+                    download_pdfs=download_pdfs,
+                )
+
+            diag = result.get("diagnostics") or {}
+            platform_info = (result.get("journal") or {}).get("platform_detection") or {}
+            persist_job_update(job_id, {
+                "status": "COMPLETED",
+                "engine": "custom_archive",
+                "platform": "custom_archive",
+                "detected_technology": platform_info.get("technology"),
+                "archive_pattern": platform_info.get("archive_pattern"),
+                "adapter_used": result.get("adapter_used"),
+                "support_status": result.get("support_status"),
+                "completed_at": utcnow(),
+                "discovered_article_count": result["discovered_article_count"],
+                "matching_pdf_count": result["matching_pdf_count"],
+                "pdf_downloaded_count": diag.get("pdf_downloaded", 0),
+                "valid_titles_count": diag.get("valid_titles", 0),
+                "valid_authors_count": diag.get("valid_authors", 0),
+                "emails_found_count": diag.get("emails_found", 0),
+                "emails_matched_count": diag.get("emails_matched", 0),
+                "firebase_saved_count": diag.get("firebase_saved", 0),
+                "failure_category": diag.get("failure_category"),
+                "error_count": len(diag.get("errors") or []),
+            })
+
+            print(
+                f"[WORKER] Completed custom_archive {job_id}: "
+                f"{result['discovered_article_count']} articles, "
+                f"{diag.get('valid_titles', 0)} valid titles, "
+                f"{diag.get('valid_authors', 0)} authors, "
+                f"adapter={result.get('adapter_used')}, "
+                f"support_status={result.get('support_status')}",
+                flush=True,
+            )
+            return
+
         async with OJSCrawler() as crawler:
             result = await crawler.crawl(
                 journal_url=args.journal_url,
@@ -171,7 +222,7 @@ def main():
     parser.add_argument("--max-pdfs", type=int, required=True)
     parser.add_argument("--force-reprocess", action="store_true", default=False)
     parser.add_argument("--skip-existing", action="store_true", default=False)
-    parser.add_argument("--engine", choices=["ojs", "publisher"], default="ojs")
+    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive"], default="ojs")
     parser.add_argument("--no-download-pdfs", action="store_true", default=False)
     parser.add_argument("--no-public-api-fallback", action="store_true", default=False)
     parser.add_argument("--dry-run", action="store_true", default=False)
