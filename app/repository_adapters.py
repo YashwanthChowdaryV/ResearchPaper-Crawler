@@ -16,6 +16,7 @@ Consolidates the 15 target platforms into 10 clean, reusable adapters:
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -27,7 +28,10 @@ from app.repository_discovery import (
     matches_keyword_and_filters,
     paginate_limit,
 )
+from app.repository_metadata import extract_version_info, normalize_doi, set_field
 from app.repository_parser import (
+    merge_repository_metadata,
+    parse_article_html_enrichment,
     parse_biorxiv_item,
     parse_crossref_item,
     parse_europe_pmc_item,
@@ -35,20 +39,26 @@ from app.repository_parser import (
     parse_jats_article_set,
     parse_jats_to_repository_record,
     parse_osf_preprint,
+    parse_preprints_org_rss_xml,
+    parse_preprints_org_subject_html,
     parse_scielo_articlemeta_item,
     parse_zenodo_hit,
 )
 from app.repository_profiles import RepositoryPlatformSpec, resolve_repository_spec
 from app.repository_public_sources import (
     biorxiv_details_search,
+    crossref_work_by_doi,
     crossref_works_search,
     europe_pmc_fulltext_xml,
     europe_pmc_search,
+    fetch_public_html,
     figshare_article_detail,
     figshare_articles_search,
     ncbi_pmc_efetch_xml,
     ncbi_pmc_esearch,
     osf_preprints_search,
+    preprints_org_rss_feed,
+    preprints_org_subject_page,
     scielo_articlemeta_detail,
     scielo_articlemeta_identifiers,
     zenodo_records_search,
@@ -179,25 +189,134 @@ class ColdSpringHarborPreprintAdapter(BaseRepositoryAdapter):
 
 
 class PreprintsOrgAdapter(BaseRepositoryAdapter):
+    """Multi-source Preprints.org adapter (respects robots.txt Disallow: /search* & Akamai gates).
+
+    Sources combined cleanly with field-level provenance:
+      1. Direct DOI lookup (``10.20944/...``) or manuscript URL input (``/manuscript/YYYYMM.NNNN/vN``)
+      2. Official server-rendered subject browse HTML (``/subject/browse/medicine-and-pharmacology``)
+      3. Official RSS 2.0 feeds (``/rss/medicine-and-pharmacology.xml`` & ``/rss/newest.xml``)
+      4. Crossref REST API (``prefix:10.20944``) for keyword search & enrichment (never overwrites better HTML/RSS fields)
+      5. Europe PMC PPR fallback if all else is empty
+    """
+
     name = "preprints_org"
 
+    async def lookup_by_doi(self, client: httpx.AsyncClient, doi: str, spec: RepositoryPlatformSpec) -> dict[str, Any] | None:
+        norm = normalize_doi(doi)
+        if not norm:
+            return None
+        cr_item = await crossref_work_by_doi(client, norm, delay=spec.rate_limit_seconds)
+        if not cr_item:
+            return None
+        rec = parse_crossref_item(cr_item, spec.repository_id, spec.display_name, "PREPRINTS_ORG_CROSSREF_DOI")
+        rec["publication_type"] = rec.get("publication_type") or "preprint"
+        rec["is_open_access"] = True
+        art_url = rec.get("article_url")
+        if art_url:
+            html_res = await fetch_public_html(client, art_url, delay=spec.rate_limit_seconds)
+            if html_res["html"]:
+                hm = parse_article_html_enrichment(html_res["html"], html_res["final_url"])
+                if hm.get("pdf_url"):
+                    set_field(rec, "pdf_url", hm["pdf_url"], "PREPRINTS_ORG_HTML", 0.96, overwrite=True)
+                if hm.get("supplementary_files"):
+                    rec["supplementary_files"] = hm["supplementary_files"]
+            elif html_res["gated"]:
+                rec["validation_warnings"].append("ARTICLE_PAGE_AKAMAI_GATED")
+                # Record candidate official download URL without bypassing Akamai; PDF handler will validate honestly.
+                if not rec.get("pdf_url"):
+                    set_field(rec, "pdf_url", f"{art_url.rstrip('/')}/download", "PREPRINTS_ORG_OFFICIAL_LINK", 0.50)
+        return rec
+
     async def search(self, client: httpx.AsyncClient, spec: RepositoryPlatformSpec, query: RepositoryQuery) -> dict[str, Any]:
+        # 1. Direct DOI lookup when keyword itself is a Preprints.org DOI.
+        doi_in_kw = normalize_doi(query.keyword)
+        if doi_in_kw and doi_in_kw.startswith("10.20944/"):
+            single = await self.lookup_by_doi(client, doi_in_kw, spec)
+            if single:
+                return {"strategy_used": "PREPRINTS_ORG_DOI_LOOKUP", "total_available": 1, "records": [single], "status_code": 200}
+
+        collected: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        sources_used: list[str] = []
+
+        def _add_if_relevant(rec: dict[str, Any], require_kw: bool = True) -> None:
+            if require_kw and not matches_keyword_and_filters(rec, query):
+                return
+            key = rec.get("doi") or rec.get("article_url") or rec.get("title") or ""
+            if key in seen_keys:
+                # Enrich existing record without overwriting stronger fields.
+                for existing in collected:
+                    if (existing.get("doi") or existing.get("article_url") or existing.get("title")) == key:
+                        merge_repository_metadata(existing, rec)
+                        break
+                return
+            seen_keys.add(key)
+            collected.append(rec)
+
+        # 2. Official server-rendered subject browse HTML (medicine-and-pharmacology).
+        subj_slug = "medicine-and-pharmacology"
+        if query.subject:
+            s_low = query.subject.strip().lower()
+            if "bio" in s_low or "life" in s_low or "neuro" in s_low:
+                subj_slug = "biology-and-life-sciences"
+        sub_res = await preprints_org_subject_page(client, subject_slug=subj_slug, page=1, delay=spec.rate_limit_seconds)
+        if sub_res["status_code"] == 200 and sub_res["html"]:
+            sources_used.append("SUBJECT_HTML")
+            for rec in parse_preprints_org_subject_html(sub_res["html"], sub_res["url"]):
+                _add_if_relevant(rec, require_kw=True)
+
+        # 3. Official RSS 2.0 feed (newest / subject-specific).
+        rss_res = await preprints_org_rss_feed(client, subject_slug=subj_slug, delay=spec.rate_limit_seconds)
+        if rss_res["status_code"] == 200 and rss_res["xml"]:
+            sources_used.append("RSS")
+            for rec in parse_preprints_org_rss_xml(rss_res["xml"]):
+                _add_if_relevant(rec, require_kw=True)
+
+        # 4. Crossref prefix:10.20944 keyword search (reliable historical coverage & DOI/version/relation metadata).
         cr = await crossref_works_search(
             client,
             query.keyword,
             prefix=spec.doi_prefix or "10.20944",
             date_from=query.date_from,
             date_to=query.date_to,
-            rows=query.max_articles,
+            rows=max(query.max_articles, 5),
             delay=spec.rate_limit_seconds,
         )
+        total_avail = cr.get("total", 0)
         if cr["status_code"] == 200 and cr["items"]:
-            recs = [parse_crossref_item(it, spec.repository_id, spec.display_name, "CROSSREF_PREFIX_API") for it in cr["items"][:query.max_articles]]
-            for r in recs:
-                r["publication_type"] = r.get("publication_type") or "preprint"
-                r["is_open_access"] = True
-            return {"strategy_used": "CROSSREF_PREFIX_API", "total_available": cr["total"], "records": recs, "status_code": 200}
+            sources_used.append("CROSSREF_10.20944")
+            for it in cr["items"]:
+                rec = parse_crossref_item(it, spec.repository_id, spec.display_name, "PREPRINTS_ORG_MULTISOURCE")
+                rec["publication_type"] = rec.get("publication_type") or "preprint"
+                rec["is_open_access"] = True
+                # Only accept records that genuinely match the keyword in title/abstract/keywords.
+                _add_if_relevant(rec, require_kw=True)
 
+        # Enrich top matches with official HTML when accessible (never bypassing Akamai!).
+        for rec in collected[:query.max_articles]:
+            art_url = rec.get("article_url")
+            if art_url and "/manuscript/" in art_url:
+                html_res = await fetch_public_html(client, art_url, delay=spec.rate_limit_seconds)
+                if html_res["html"]:
+                    hm = parse_article_html_enrichment(html_res["html"], html_res["final_url"])
+                    if hm.get("pdf_url"):
+                        set_field(rec, "pdf_url", hm["pdf_url"], "PREPRINTS_ORG_HTML", 0.96, overwrite=True)
+                    if hm.get("supplementary_files"):
+                        rec["supplementary_files"] = hm["supplementary_files"]
+                elif html_res["gated"]:
+                    if "ARTICLE_PAGE_AKAMAI_GATED" not in rec["validation_warnings"]:
+                        rec["validation_warnings"].append("ARTICLE_PAGE_AKAMAI_GATED")
+                    if not rec.get("pdf_url"):
+                        # Expose official /download URL so PDF handler records exact Akamai block honestly.
+                        m_ver = re.search(r"/manuscript/\d+\.\d+/v\d+", art_url)
+                        if m_ver:
+                            set_field(rec, "pdf_url", f"{art_url.rstrip('/')}/download", "PREPRINTS_ORG_OFFICIAL_LINK", 0.50)
+
+        if collected:
+            strat = "+".join(sources_used) if sources_used else "PREPRINTS_ORG_MULTISOURCE"
+            return {"strategy_used": strat, "total_available": max(total_avail, len(collected)), "records": collected[:query.max_articles], "status_code": 200}
+
+        # 5. Europe PMC PPR fallback.
         ep_q = build_europe_pmc_query(query, extra_filter='SRC:PPR AND PUBLISHER:"Preprints.org"', open_access_only=False)
         ep = await europe_pmc_search(client, ep_q, page_size=query.max_articles, delay=spec.rate_limit_seconds)
         recs = [parse_europe_pmc_item(it, spec.repository_id, spec.display_name, "EUROPE_PMC_PPR") for it in ep["results"][:query.max_articles]]
@@ -207,19 +326,52 @@ class PreprintsOrgAdapter(BaseRepositoryAdapter):
 class ResearchSquareAdapter(BaseRepositoryAdapter):
     name = "research_square"
 
+    async def _enrich_html(self, client: httpx.AsyncClient, rec: dict[str, Any], spec: RepositoryPlatformSpec) -> None:
+        doi = rec.get("doi")
+        art_url = rec.get("article_url")
+        if not art_url and doi and "rs." in doi:
+            m = re.search(r"rs-(\d+)(?:/(v\d+))?", doi, re.I)
+            if m:
+                art_url = f"https://www.researchsquare.com/article/rs-{m.group(1)}/{m.group(2) or 'v1'}"
+        elif doi and "10.21203/" in doi:
+            m = re.search(r"(rs-\d+)/(v\d+)", doi, re.I)
+            if m:
+                art_url = f"https://www.researchsquare.com/article/{m.group(1)}/{m.group(2)}"
+        if not art_url or "researchsquare.com" not in art_url:
+            return
+        html_res = await fetch_public_html(client, art_url, delay=spec.rate_limit_seconds)
+        if not html_res["html"]:
+            return
+        hm = parse_article_html_enrichment(html_res["html"], html_res["final_url"])
+        set_field(rec, "article_url", html_res["final_url"], "RESEARCH_SQUARE_HTML", 0.96, overwrite=True)
+        if hm.get("pdf_url"):
+            set_field(rec, "pdf_url", hm["pdf_url"], "RESEARCH_SQUARE_HTML", 0.96, overwrite=True)
+        if hm.get("supplementary_files"):
+            rec["supplementary_files"] = list(dict.fromkeys(list(rec.get("supplementary_files") or []) + hm["supplementary_files"]))
+        if hm.get("title") and not rec.get("title"):
+            set_field(rec, "title", hm["title"], "HTML_CITATION", 0.95)
+        if hm.get("authors") and not rec.get("authors"):
+            set_field(rec, "authors", [{"name": nm, "author_order": i + 1, "source": "HTML_CITATION", "affiliations": []} for i, nm in enumerate(hm["authors"])], "HTML_CITATION", 0.94)
+        canon_id, vtag = extract_version_info(doi=rec.get("doi"), article_url=rec.get("article_url"))
+        rec["canonical_article_id"] = canon_id or rec.get("canonical_article_id")
+        rec["version"] = vtag or rec.get("version")
+
     async def search(self, client: httpx.AsyncClient, spec: RepositoryPlatformSpec, query: RepositoryQuery) -> dict[str, Any]:
         ep_q = build_europe_pmc_query(query, extra_filter='SRC:PPR AND PUBLISHER:"Research Square"', open_access_only=False)
         ep = await europe_pmc_search(client, ep_q, page_size=query.max_articles, delay=spec.rate_limit_seconds)
         if ep["status_code"] == 200 and ep["results"]:
-            recs = [parse_europe_pmc_item(it, spec.repository_id, spec.display_name, "EUROPE_PMC_PPR") for it in ep["results"][:query.max_articles]]
+            recs = [parse_europe_pmc_item(it, spec.repository_id, spec.display_name, "EUROPE_PMC_PPR+HTML") for it in ep["results"][:query.max_articles]]
             for r in recs:
                 r["publication_type"] = "preprint"
                 r["is_open_access"] = True
-            return {"strategy_used": "EUROPE_PMC_PPR", "total_available": ep["hit_count"], "records": recs, "status_code": 200}
+                await self._enrich_html(client, r, spec)
+            return {"strategy_used": "EUROPE_PMC_PPR+HTML", "total_available": ep["hit_count"], "records": recs, "status_code": 200}
 
         cr = await crossref_works_search(client, query.keyword, prefix=spec.doi_prefix or "10.21203", rows=query.max_articles, delay=spec.rate_limit_seconds)
-        recs = [parse_crossref_item(it, spec.repository_id, spec.display_name, "CROSSREF_PREFIX_API") for it in cr["items"][:query.max_articles]]
-        return {"strategy_used": "CROSSREF_PREFIX_API", "total_available": cr["total"], "records": recs, "status_code": cr["status_code"]}
+        recs = [parse_crossref_item(it, spec.repository_id, spec.display_name, "CROSSREF_PREFIX_API+HTML") for it in cr["items"][:query.max_articles]]
+        for r in recs:
+            await self._enrich_html(client, r, spec)
+        return {"strategy_used": "CROSSREF_PREFIX_API+HTML", "total_available": cr["total"], "records": recs, "status_code": cr["status_code"]}
 
 
 class OsfPreprintsAdapter(BaseRepositoryAdapter):
@@ -272,15 +424,38 @@ class ScieloAdapter(BaseRepositoryAdapter):
     name = "scielo"
 
     async def search(self, client: httpx.AsyncClient, spec: RepositoryPlatformSpec, query: RepositoryQuery) -> dict[str, Any]:
-        # search.scielo.org returns HTTP 403; prefer Europe PMC SciELO-indexed OA search or ArticleMeta API.
-        ep_q = build_europe_pmc_query(query, extra_filter='IN_EPMC:y AND (AFF:"Brazil" OR AFF:"Latin America" OR PUB_YEAR:[2020 TO 2030]) AND JOURNAL:"SciELO"', open_access_only=True)
+        # search.scielo.org returns HTTP 403; use keyword-filtered Crossref prefix 10.1590
+        # (FapUNIFESP/SciELO) — never return unrelated ArticleMeta records as keyword matches.
+        cr = await crossref_works_search(
+            client,
+            query.keyword,
+            prefix="10.1590",
+            date_from=query.date_from,
+            date_to=query.date_to,
+            rows=max(query.max_articles, 5),
+            delay=spec.rate_limit_seconds,
+        )
+        if cr["status_code"] == 200 and cr["items"]:
+            recs: list[dict[str, Any]] = []
+            for it in cr["items"]:
+                rec = parse_crossref_item(it, spec.repository_id, spec.display_name, "CROSSREF_SCIELO_10.1590")
+                if matches_keyword_and_filters(rec, query):
+                    recs.append(rec)
+                    if len(recs) >= query.max_articles:
+                        break
+            if recs:
+                return {"strategy_used": "CROSSREF_SCIELO_10.1590", "total_available": cr["total"], "records": recs, "status_code": 200}
+
+        # Fallback: Europe PMC OA filter, strictly keyword-checked.
+        ep_q = build_europe_pmc_query(query, extra_filter='IN_EPMC:y AND JOURNAL:"SciELO"', open_access_only=True)
         ep = await europe_pmc_search(client, ep_q, page_size=query.max_articles, delay=spec.rate_limit_seconds)
         if ep["status_code"] == 200 and ep["results"]:
             recs = [parse_europe_pmc_item(it, spec.repository_id, spec.display_name, "EUROPE_PMC_FALLBACK") for it in ep["results"][:query.max_articles]]
             return {"strategy_used": "EUROPE_PMC_FALLBACK", "total_available": ep["hit_count"], "records": recs, "status_code": 200}
 
+        # ArticleMeta lacks keyword search — only return items when they genuinely match the keyword.
         ids_res = await scielo_articlemeta_identifiers(client, limit=min(10, query.max_articles), delay=spec.rate_limit_seconds)
-        recs = []
+        matched_recs = []
         for obj in ids_res["objects"][:query.max_articles]:
             code = obj.get("code")
             coll = obj.get("collection") or "scl"
@@ -288,12 +463,14 @@ class ScieloAdapter(BaseRepositoryAdapter):
                 continue
             detail = await scielo_articlemeta_detail(client, code, collection=coll, delay=spec.rate_limit_seconds)
             if detail:
-                recs.append(parse_scielo_articlemeta_item(detail))
-        return {"strategy_used": "SCIELO_ARTICLEMETA_API", "total_available": len(recs), "records": recs, "status_code": ids_res["status_code"]}
+                rec = parse_scielo_articlemeta_item(detail)
+                if matches_keyword_and_filters(rec, query):
+                    matched_recs.append(rec)
+        return {"strategy_used": "SCIELO_ARTICLEMETA_FILTERED", "total_available": len(matched_recs), "records": matched_recs, "status_code": ids_res["status_code"]}
 
 
 class F1000PlatformAdapter(BaseRepositoryAdapter):
-    """Shared adapter for F1000Research and Wellcome Open Research via Europe PMC JATS XML."""
+    """Shared adapter for F1000Research and Wellcome Open Research via Europe PMC JATS XML + publisher PDF."""
 
     name = "f1000_platform"
 
@@ -319,8 +496,24 @@ class F1000PlatformAdapter(BaseRepositoryAdapter):
                     )
                     if xml_rec.get("title") and xml_rec.get("authors"):
                         rec = xml_rec
+            # Resolve publisher DOI page to capture verified direct PDF link (instead of 403 EPMC ?pdf=render).
+            if rec.get("doi"):
+                html_res = await fetch_public_html(client, f"https://doi.org/{rec['doi']}", delay=spec.rate_limit_seconds)
+                if html_res["html"]:
+                    hm = parse_article_html_enrichment(html_res["html"], html_res["final_url"])
+                    if hm.get("pdf_url"):
+                        set_field(rec, "pdf_url", hm["pdf_url"], "PUBLISHER_HTML_CITATION", 0.96, overwrite=True)
+                    if hm.get("xml_url") and not rec.get("xml_url"):
+                        rec["xml_url"] = hm["xml_url"]
+                    if hm.get("version_number"):
+                        rec["version"] = f"v{str(hm['version_number']).lstrip('v')}"
+                    if hm.get("related_dois"):
+                        rec["external_ids"]["related_dois"] = hm["related_dois"]
+                    canon_id, vtag = extract_version_info(doi=rec.get("doi"), article_url=html_res["final_url"], explicit_version=rec.get("version"))
+                    rec["canonical_article_id"] = canon_id or rec.get("canonical_article_id")
+                    rec["version"] = vtag or rec.get("version")
             records.append(rec)
-        return {"strategy_used": "EUROPE_PMC_REST_JATS_XML", "total_available": ep["hit_count"], "records": records, "status_code": ep["status_code"]}
+        return {"strategy_used": "EUROPE_PMC_REST_JATS_XML+HTML", "total_available": ep["hit_count"], "records": records, "status_code": ep["status_code"]}
 
 
 class SsrnAdapter(BaseRepositoryAdapter):
@@ -356,12 +549,15 @@ class FigshareAdapter(BaseRepositoryAdapter):
 
     async def search(self, client: httpx.AsyncClient, spec: RepositoryPlatformSpec, query: RepositoryQuery) -> dict[str, Any]:
         term = f"{query.keyword} {query.subject}".strip() if query.subject else query.keyword
-        fs = await figshare_articles_search(client, term, page_size=query.max_articles, page=1, delay=spec.rate_limit_seconds)
+        # Prefer preprints (item_type=12) over figure supplements / datasets.
+        fs = await figshare_articles_search(client, term, page_size=query.max_articles, page=1, item_type=12, delay=spec.rate_limit_seconds)
+        if not fs["items"]:
+            fs = await figshare_articles_search(client, term, page_size=query.max_articles, page=1, delay=spec.rate_limit_seconds)
         records: list[dict[str, Any]] = []
         for item in fs["items"][:query.max_articles]:
             detail = await figshare_article_detail(client, item["id"], delay=spec.rate_limit_seconds) if item.get("id") else None
             records.append(parse_figshare_article(detail or item))
-        return {"strategy_used": "FIGSHARE_REST_API", "total_available": len(fs["items"]), "records": records, "status_code": fs["status_code"]}
+        return {"strategy_used": "FIGSHARE_REST_API_PREPRINT", "total_available": len(fs["items"]), "records": records, "status_code": fs["status_code"]}
 
 
 REPOSITORY_ADAPTER_REGISTRY: dict[str, BaseRepositoryAdapter] = {

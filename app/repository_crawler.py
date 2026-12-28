@@ -167,13 +167,21 @@ class MedicalRepositoryCrawler:
                     pdf_url,
                     extract_text_meta=extract_metadata,
                 )
-                if pdf_info.get("validated"):
+                rec.setdefault("pdf_download_attempts", []).append({
+                    k: pdf_info.get(k)
+                    for k in ("original_url", "resolved_url", "http_status", "content_type", "file_size", "sha256", "pdf_signature_valid", "download_result", "failure_reason")
+                })
+                if pdf_info.get("pdf_signature_valid"):
                     diagnostics["pdf_downloaded"] += 0 if pdf_info.get("duplicate_skipped") else 1
                     diagnostics["pdf_validated"] += 1
                     enrich_record_with_pdf_metadata(rec, pdf_info)
                 else:
                     diagnostics["pdf_failed"] += 1
-                    diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": pdf_info.get("error")})
+                    diagnostics["errors"].append({
+                        "phase": "pdf_download",
+                        "url": pdf_url,
+                        "error": pdf_info.get("failure_reason") or pdf_info.get("error"),
+                    })
 
         deduped, dedup_stats = deduplicate_repository_records(raw_records)
         diagnostics["duplicates_merged"] = dedup_stats["duplicates_merged"]

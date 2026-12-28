@@ -1,16 +1,16 @@
 ﻿Repository URL,Canonical ID,Platform Name,Category,Adapter Used,Strategy Used,Total Available,Articles Retrieved,PDF Candidates,PDFs Validated,Title Status,Authors Status,Affiliations Status,DOI Status,Emails Found,Support Status,Failure Category,Notes
-https://pmc.ncbi.nlm.nih.gov/,pmc,PubMed Central (NCBI PMC),,ncbi_pmc,NCBI_EUTILS_JATS_XML,405721,1,1,0,OK,OK(3),OK(3),OK,1,FULL_EXTRACTION,,Full JATS XML verified; PDF download failed: HTML_RESPONSE_NOT_PDF
-https://europepmc.org/,europepmc,Europe PMC,,europe_pmc,EUROPE_PMC_REST_JATS_XML,396192,1,1,0,OK,OK(2),OK(1),OK,0,FULL_EXTRACTION,,Full JATS XML verified; PDF download failed: HTTP_403
-https://www.ncbi.nlm.nih.gov/pmc/,pmc,PubMed Central (NCBI PMC),,ncbi_pmc,NCBI_EUTILS_JATS_XML,405721,1,1,0,OK,OK(3),OK(3),OK,1,FULL_EXTRACTION,,Same underlying repository as pmc.ncbi.nlm.nih.gov (canonical_id=pmc); Full JATS XML verified; PDF download failed: HTML_RESPONSE_NOT_PDF
-https://www.medrxiv.org/,medrxiv,medRxiv,preprint,csh_preprint,EUROPE_PMC_PPR,1454,1,1,1,OK,OK(3),MISSING,OK,1,FULL_EXTRACTION,,OA PDF validated (sha256 OK)
-https://www.biorxiv.org/,biorxiv,bioRxiv,preprint,csh_preprint,EUROPE_PMC_PPR,1135,1,1,1,OK,OK(26),MISSING,OK,3,FULL_EXTRACTION,,OA PDF validated (sha256 OK)
-https://www.preprints.org/,preprints_org,Preprints.org,posted-content,preprints_org,CROSSREF_PREFIX_API,16,1,0,0,OK,OK(3),MISSING,OK,0,METADATA_ONLY,,
-https://www.researchsquare.com/,researchsquare,Research Square,preprint,research_square,EUROPE_PMC_PPR,1117,1,0,0,OK,OK(11),MISSING,OK,0,METADATA_ONLY,,
-https://osf.io/preprints/,osf_preprints,OSF Preprints,posted-content,osf_preprints,CROSSREF_PREFIX_API,4,1,0,0,OK,OK(1),MISSING,OK,0,METADATA_ONLY,,
+https://pmc.ncbi.nlm.nih.gov/,pmc,PubMed Central (NCBI PMC),,ncbi_pmc,NCBI_EUTILS_JATS_XML,405721,1,1,0,OK,OK(3),OK(3),OK,1,FULL_EXTRACTION,,Full JATS XML verified; PDF failed: HTML_RESPONSE_NOT_PDF
+https://europepmc.org/,europepmc,Europe PMC,"other, Journal Article",europe_pmc,EUROPE_PMC_REST_JATS_XML,396192,1,1,0,OK,OK(2),OK(1),OK,0,PARTIAL_EXTRACTION,,PDF failed: HTTP_403
+https://www.ncbi.nlm.nih.gov/pmc/,pmc,PubMed Central (NCBI PMC),,ncbi_pmc,NCBI_EUTILS_JATS_XML,405721,1,1,0,OK,OK(3),OK(3),OK,1,FULL_EXTRACTION,,Same canonical repository as pmc.ncbi.nlm.nih.gov (pmc); Full JATS XML verified; PDF failed: HTML_RESPONSE_NOT_PDF
+https://www.medrxiv.org/,medrxiv,medRxiv,preprint,csh_preprint,EUROPE_PMC_PPR,1454,1,1,1,OK,OK(3),MISSING,OK,1,FULL_EXTRACTION,,OA PDF validated (%PDF- + SHA-256)
+https://www.biorxiv.org/,biorxiv,bioRxiv,preprint,csh_preprint,EUROPE_PMC_PPR,1135,1,1,1,OK,OK(26),MISSING,OK,3,FULL_EXTRACTION,,OA PDF validated (%PDF- + SHA-256)
+https://www.preprints.org/,preprints_org,Preprints.org,Review,preprints_org,SUBJECT_HTML+RSS+CROSSREF_10.20944,16,1,1,0,OK,OK(4),MISSING,OK,0,PARTIAL_EXTRACTION,,PDF failed: HTTP_404; ver=v1; article/PDF Akamai-gated (not bypassed)
+https://www.researchsquare.com/,researchsquare,Research Square,preprint,research_square,EUROPE_PMC_PPR+HTML,1117,1,1,1,OK,OK(11),MISSING,OK,0,FULL_EXTRACTION,,OA PDF validated (%PDF- + SHA-256); ver=v1; supp_files=5
+https://osf.io/preprints/,osf_preprints,OSF Preprints,posted-content,osf_preprints,CROSSREF_PREFIX_API,4,1,0,0,OK,OK(1),MISSING,OK,0,METADATA_ONLY,,ver=v1
 https://www.jmir.org/preprints/,jmir_preprints,JMIR Preprints,posted-content,jmir_preprints,CROSSREF_PREFIX_POSTED_CONTENT,19,1,0,0,OK,OK(1),MISSING,OK,0,METADATA_ONLY,,
-https://www.scielo.org/en/,scielo,SciELO,,scielo,SCIELO_ARTICLEMETA_API,1,1,0,0,OK,OK(2),MISSING,MISSING,0,METADATA_ONLY,,search.scielo.org HTTP 403; public API fallback used
-https://f1000research.com/,f1000research,F1000Research,"review-article, Review, Journal Article",f1000_platform,EUROPE_PMC_REST_JATS_XML,513,1,1,0,OK,OK(12),OK(8),OK,0,PARTIAL_EXTRACTION,,PDF download failed: HTTP_403
-https://wellcomeopenresearch.org/,wellcome_open_research,Wellcome Open Research,,f1000_platform,EUROPE_PMC_REST_JATS_XML,107,1,1,0,OK,OK(9),OK(5),OK,1,FULL_EXTRACTION,,Full JATS XML verified; PDF download failed: HTTP_403
-https://www.ssrn.com/index.cfm/en/health/,ssrn_health,SSRN — Health Sciences,posted-content,ssrn,CROSSREF_METADATA_ONLY,31,1,0,0,OK,OK(1),MISSING,OK,0,METADATA_ONLY,,Direct site HTTP 403/202; Crossref metadata-only fallback used
-https://zenodo.org/,zenodo,Zenodo,publication,zenodo,ZENODO_REST_API,7704,1,1,1,OK,OK(1),MISSING,OK,0,FULL_EXTRACTION,,OA PDF validated (sha256 OK)
-https://figshare.com/,figshare,Figshare,figure,figshare,FIGSHARE_REST_API,1,1,0,0,OK,OK(8),MISSING,OK,0,METADATA_ONLY,,
+https://www.scielo.org/en/,scielo,SciELO,journal-article,scielo,CROSSREF_SCIELO_10.1590,111,1,1,1,OK,OK(2),OK(2),OK,1,FULL_EXTRACTION,,OA PDF validated (%PDF- + SHA-256)
+https://f1000research.com/,f1000research,F1000Research,,f1000_platform,EUROPE_PMC_REST_JATS_XML+HTML,513,1,1,0,OK,OK(12),OK(8),OK,0,FULL_EXTRACTION,,Full JATS XML verified; PDF failed: HTTP_403; ver=v3
+https://wellcomeopenresearch.org/,wellcome_open_research,Wellcome Open Research,"research-article, Journal Article",f1000_platform,EUROPE_PMC_REST_JATS_XML+HTML,107,1,1,0,OK,OK(9),OK(5),OK,0,PARTIAL_EXTRACTION,,PDF failed: HTTP_403; ver=v2
+https://www.ssrn.com/index.cfm/en/health/,ssrn_health,SSRN — Health Sciences,posted-content,ssrn,CROSSREF_METADATA_ONLY,31,1,0,0,OK,OK(1),MISSING,OK,0,METADATA_ONLY,,
+https://zenodo.org/,zenodo,Zenodo,publication,zenodo,ZENODO_REST_API,7704,1,1,1,OK,OK(1),MISSING,OK,0,FULL_EXTRACTION,,OA PDF validated (%PDF- + SHA-256)
+https://figshare.com/,figshare,Figshare,preprint,figshare,FIGSHARE_REST_API_PREPRINT,1,1,0,0,OK,MISSING,MISSING,OK,0,PARTIAL_EXTRACTION,,ver=v1

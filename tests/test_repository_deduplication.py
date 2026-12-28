@@ -59,10 +59,24 @@ def test_dedup_by_doi_pmcid_url_and_title_similarity():
     assert unique[1]["repositories"] == ["zenodo"]
 
 
+def test_version_aware_and_title_only_safeguards():
+    records = [
+        {"repository_id": "preprints_org", "title": "Biomarkers of Early Dementia Progression", "doi": "10.20944/preprints202601.100.v1", "authors": [{"name": "Sara Bell", "author_order": 1}]},
+        {"repository_id": "preprints_org", "title": "Biomarkers of Early Dementia Progression", "doi": "10.20944/preprints202601.100.v2", "authors": [{"name": "Sara Bell", "author_order": 1}]},
+        # Same title, missing authors -> MUST NOT merge solely on title!
+        {"repository_id": "zenodo", "title": "Biomarkers of Early Dementia Progression", "doi": None, "authors": []},
+    ]
+    unique, stats = deduplicate_repository_records(records)
+    assert stats["unique_count"] == 3
+    assert stats["distinct_versions_preserved"] == 1
+
+
 def main():
     test_dedup_by_doi_pmcid_url_and_title_similarity()
     print("PASS: test_dedup_by_doi_pmcid_url_and_title_similarity")
-    print("\nALL 1/1 REPOSITORY DEDUPLICATION TESTS PASSED")
+    test_version_aware_and_title_only_safeguards()
+    print("PASS: test_version_aware_and_title_only_safeguards")
+    print("\nALL 2/2 REPOSITORY DEDUPLICATION TESTS PASSED")
 
 
 if __name__ == "__main__":

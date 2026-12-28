@@ -48,4 +48,27 @@
 2. **SciELO keyword filtering:** `search.scielo.org` returns HTTP 403; `articlemeta.scielo.org` returns HTTP 200 but does not support keyword search, so the fallback sample was not filtered to `"neurology"`.
 3. **OSF v2 API instability:** `api.osf.io/v2/preprints/` returned HTTP 500 during probes; automatic fallback to Crossref (`prefix:10.31234`) succeeded cleanly.
 4. **Access-gated hosts (respected, not bypassed):** `preprints.jmir.org` (HTTP 202), `www.ssrn.com` (HTTP 403), `search.scielo.org` (HTTP 403).
-5. **Figshare item type diversity:** Figshare hosts datasets/figures alongside papers; sampled record was a figure supplement without an attached PDF.
+5. **Figshare item type diversity:** Figshare hosts datasets/figures alongside papers; Stage 2 searches `item_type=12` (preprints) first, returning genuine papers rather than figure supplements.
+
+---
+
+## 4. Stage 2 Enhancements & Before/After Coverage (`feature/medical-repository-enhancements`)
+
+All 15 platforms were re-validated live with `keyword="neurology"`, `download_pdfs=True`, and `persist_to_firestore=False` (zero Firestore writes; zero anti-bot bypassing).
+
+| Metric | Stage 1 (`2943cff`) | Stage 2 (`feature/medical-repository-enhancements`) |
+|---|---:|---:|
+| **`FULL_EXTRACTION`** | `7 / 15` | **`8 / 15`** (`pmc` × 2, `medrxiv`, `biorxiv`, `researchsquare`, `scielo`, `f1000research`, `zenodo`) |
+| **`PARTIAL_EXTRACTION`** | `1 / 15` | **`4 / 15`** (`preprints_org`, `europepmc`, `wellcome_open_research`, `figshare`) |
+| **`METADATA_ONLY`** | `7 / 15` | **`3 / 15`** (`osf_preprints`, `jmir_preprints`, `ssrn_health`) |
+| **`BLOCKED` / `NOT_IMPLEMENTED`** | `0 / 15` | **`0 / 15`** |
+| **Live Validated PDFs (`%PDF-` + SHA-256)** | **`3` platforms** (`medrxiv`, `biorxiv`, `zenodo`) | **`5` platforms** (`medrxiv`, `biorxiv`, `researchsquare`, `scielo`, `zenodo`) |
+
+### Key Stage 2 Upgrades
+- **Preprints.org (`preprints_org`):** Upgraded from Crossref-only to `SUBJECT_HTML+RSS+CROSSREF_10.20944` + direct DOI lookup, respecting `robots.txt` (`Disallow: /search*`) and Akamai gates (`PARTIAL_EXTRACTION`, linked `published_version_doi` extracted). See [preprints_org_extraction_analysis.md](file:///c:/ojs_academic_crawler/reports/preprints_org_extraction_analysis.md).
+- **Research Square (`researchsquare`):** Upgraded `METADATA_ONLY` → **`FULL_EXTRACTION`** via HTML `citation_*` enrichment, **`PDF=1/1` validated (`807KB`)**, and `5` supplementary files cleanly separated (`supplementary_files`).
+- **SciELO (`scielo`):** Upgraded `METADATA_ONLY` (unfiltered ArticleMeta) → **`FULL_EXTRACTION`** via keyword-filtered Crossref `prefix:10.1590`, **`PDF=1/1` validated**, `2` authors, `2` affiliations, `1` author email.
+- **F1000Research (`f1000research`):** Upgraded `PARTIAL_EXTRACTION` → **`FULL_EXTRACTION`** (`12` authors, `8` affiliations, DOI, version info). Note: `?pdf=render` returned HTTP 403 to non-browser clients (not bypassed).
+- **Figshare (`figshare`):** Upgraded `METADATA_ONLY` (image figure) → **`PARTIAL_EXTRACTION`** preprint search (`item_type=12`, *Cognitive Offloading in the Digital Age...*).
+- **PDF Handler & Version-Aware Dedup:** Added full audit fields (`original_url`, `resolved_url`, `http_status`, `content_type`, `file_size`, `sha256`, `pdf_signature_valid`, `download_result`, `failure_reason`), JSON/XML/Akamai rejection, supplementary separation, `max_file_size_bytes` cap, and strict `v1` vs `v2` non-merging (`distinct_versions_preserved=2` on live run).
+- **Regression Suites:** `16/16` suites passing (`67/67` tests: `21/21` repository + `46/46` OJS/Publisher).

@@ -1,4 +1,4 @@
-"""Normalized metadata schema, validation, and provenance helpers for repository records."""
+"""Normalized metadata schema, validation, version helpers, and provenance tracking."""
 from __future__ import annotations
 
 import re
@@ -7,6 +7,8 @@ from typing import Any
 from app.author_merger import is_bad_title, is_valid_author_display_name
 
 DOI_CLEAN_RE = re.compile(r"(10\.\d{4,9}/[^\s<>\"{}|\\^`\[\]]+)", re.I)
+_VERSION_SUFFIX_DOI_RE = re.compile(r"(?i)(?:\.v(\d+)|/v(\d+)|\.(\d+))$")
+_VERSION_URL_RE = re.compile(r"(?i)/v(\d+)(?:/|\?|$|\.pdf)")
 
 
 def normalize_doi(value: str | None) -> str | None:
@@ -16,6 +18,49 @@ def normalize_doi(value: str | None) -> str | None:
     if not m:
         return None
     return m.group(1).rstrip(".,;)/").lower()
+
+
+def extract_version_info(
+    doi: str | None = None,
+    article_url: str | None = None,
+    explicit_version: str | int | None = None,
+) -> tuple[str | None, str | None]:
+    """Return ``(canonical_article_id, version_tag)`` where ``version_tag`` is like ``'v1'``.
+
+    Preserves distinct preprint revisions while grouping them under one canonical ID.
+    """
+    norm_doi = normalize_doi(doi)
+    version_num: str | None = None
+
+    if explicit_version is not None and str(explicit_version).strip():
+        ev = str(explicit_version).strip().lower().lstrip("v")
+        if ev.isdigit():
+            version_num = ev
+
+    base_doi = norm_doi
+    if norm_doi:
+        # Match Preprints.org (.v1), Research Square (/v1), Figshare (.v1), F1000 (.3)
+        m_v = re.search(r"(?i)\.v(\d+)$", norm_doi)
+        m_s = re.search(r"(?i)/v(\d+)$", norm_doi)
+        m_f = re.search(r"(?i)(10\.12688/[^/]+?)\.(\d+)$", norm_doi)
+        if m_v:
+            version_num = version_num or m_v.group(1)
+            base_doi = norm_doi[: m_v.start()]
+        elif m_s:
+            version_num = version_num or m_s.group(1)
+            base_doi = norm_doi[: m_s.start()]
+        elif m_f:
+            version_num = version_num or m_f.group(2)
+            base_doi = m_f.group(1)
+
+    if not version_num and article_url:
+        m_u = _VERSION_URL_RE.search(article_url)
+        if m_u:
+            version_num = m_u.group(1)
+
+    version_tag = f"v{version_num}" if version_num else None
+    canonical_id = base_doi or None
+    return canonical_id, version_tag
 
 
 def clean_text(value: Any) -> str | None:
@@ -39,6 +84,9 @@ def make_empty_repository_record(
         "repository_name": repository_name,
         "repositories": [repository_id],
         "source_strategy": source_strategy,
+        "canonical_article_id": None,
+        "version": None,
+        "version_history": [],
         "title": None,
         "authors": [],
         "affiliations": [],
@@ -50,11 +98,15 @@ def make_empty_repository_record(
         "doi": None,
         "abstract": None,
         "keywords": [],
+        "subject_categories": [],
         "publication_date": None,
         "submission_date": None,
+        "revision_dates": [],
+        "license": None,
         "article_url": None,
         "pdf_url": None,
         "xml_url": None,
+        "supplementary_files": [],
         "publication_type": None,
         "is_open_access": None,
         "external_ids": {},
@@ -62,6 +114,7 @@ def make_empty_repository_record(
         "field_confidence": {},
         "validation_warnings": [],
         "pdf_info": None,
+        "pdf_download_attempts": [],
         "extraction_status": "PENDING",
     }
 
@@ -74,7 +127,10 @@ def set_field(
     confidence: float,
     overwrite: bool = False,
 ) -> None:
-    """Set a normalized field while tracking its source and confidence."""
+    """Set a normalized field while tracking its source and confidence.
+
+    Never overwrites an existing higher-confidence value unless ``overwrite=True``.
+    """
     if value is None or value == "" or value == []:
         return
     existing = record.get(field_name)
@@ -114,11 +170,11 @@ def validate_repository_record(record: dict[str, Any]) -> list[str]:
 
 
 def classify_record_completeness(record: dict[str, Any]) -> str:
-    """Classify an individual record honestly."""
+    """Classify an individual record strictly and honestly."""
     has_title = bool(record.get("title") and not is_bad_title(record["title"]))
     has_authors = bool(record.get("authors"))
     has_pdf = bool(record.get("pdf_url"))
-    has_pdf_verified = bool((record.get("pdf_info") or {}).get("validated"))
+    has_pdf_verified = bool((record.get("pdf_info") or {}).get("pdf_signature_valid"))
     has_xml = bool(record.get("extraction_status") == "FULL_JATS_XML")
     if has_title and has_authors and (has_pdf_verified or has_xml):
         return "FULL_EXTRACTION"

@@ -262,24 +262,94 @@ async def zenodo_records_search(
     }
 
 
+async def crossref_work_by_doi(
+    client: httpx.AsyncClient,
+    doi: str,
+    delay: float = 0.4,
+) -> dict[str, Any] | None:
+    """Fetch a single Crossref work record by DOI."""
+    clean_doi = (doi or "").strip()
+    if not clean_doi:
+        return None
+    r = await _request_with_retry(client, "GET", f"{CROSSREF_BASE}/{clean_doi}", delay=delay, retries=1)
+    if r.status_code != 200:
+        return None
+    msg = (r.json().get("message") or {})
+    return msg if isinstance(msg, dict) and msg else None
+
+
+async def preprints_org_rss_feed(
+    client: httpx.AsyncClient,
+    subject_slug: str = "medicine-and-pharmacology",
+    delay: float = 0.6,
+) -> dict[str, Any]:
+    """Fetch official Preprints.org RSS 2.0 feed (respects robots.txt; no /search* scraping)."""
+    slug = (subject_slug or "newest").strip().strip("/")
+    url = f"https://www.preprints.org/rss/{slug}.xml"
+    r = await _request_with_retry(client, "GET", url, delay=delay, retries=1)
+    return {"status_code": r.status_code, "url": str(r.url), "xml": r.text if r.status_code == 200 else ""}
+
+
+async def preprints_org_subject_page(
+    client: httpx.AsyncClient,
+    subject_slug: str = "medicine-and-pharmacology",
+    page: int = 1,
+    delay: float = 0.7,
+) -> dict[str, Any]:
+    """Fetch server-rendered Preprints.org subject browse HTML (no Akamai bypass)."""
+    slug = (subject_slug or "medicine-and-pharmacology").strip().strip("/")
+    url = f"https://www.preprints.org/subject/browse/{slug}"
+    params = {"page": max(1, int(page))} if int(page) > 1 else None
+    r = await _request_with_retry(client, "GET", url, delay=delay, retries=1, params=params)
+    html = r.text if r.status_code == 200 else ""
+    gated = "akamai-logo" in html.lower() or "bm-verify" in html.lower()
+    return {"status_code": r.status_code, "url": str(r.url), "gated": gated, "html": "" if gated else html}
+
+
+async def preprints_org_sitemap_index(
+    client: httpx.AsyncClient,
+    delay: float = 0.6,
+) -> dict[str, Any]:
+    """Fetch official Preprints.org sitemap index XML."""
+    r = await _request_with_retry(client, "GET", "https://www.preprints.org/sitemap/index.xml", delay=delay, retries=1)
+    return {"status_code": r.status_code, "xml": r.text if r.status_code == 200 else ""}
+
+
+async def fetch_public_html(
+    client: httpx.AsyncClient,
+    url: str,
+    delay: float = 0.5,
+) -> dict[str, Any]:
+    """Fetch a public article landing page cleanly (flags Akamai/Cloudflare challenges)."""
+    r = await _request_with_retry(client, "GET", url, delay=delay, retries=1)
+    html = r.text if r.status_code == 200 else ""
+    low = (html or "")[:4000].lower()
+    gated = any(k in low for k in ("akamai-logo", "bm-verify", "just a moment", "cf-browser-verification", "attention required"))
+    return {"status_code": r.status_code, "final_url": str(r.url), "gated": gated, "html": "" if gated else html}
+
+
 async def figshare_articles_search(
     client: httpx.AsyncClient,
     query: str,
     page_size: int = 10,
     page: int = 1,
+    item_type: int | None = None,
     delay: float = 0.5,
 ) -> dict[str, Any]:
-    """Search Figshare REST API v2."""
+    """Search Figshare REST API v2 (optional ``item_type=12`` for preprints)."""
+    body: dict[str, Any] = {
+        "search_for": query,
+        "page_size": max(1, min(100, int(page_size))),
+        "page": max(1, int(page)),
+    }
+    if item_type is not None:
+        body["item_type"] = int(item_type)
     r = await _request_with_retry(
         client,
         "POST",
         f"{FIGSHARE_BASE}/articles/search",
         delay=delay,
-        json={
-            "search_for": query,
-            "page_size": max(1, min(100, int(page_size))),
-            "page": max(1, int(page)),
-        },
+        json=body,
     )
     if r.status_code != 200:
         return {"status_code": r.status_code, "items": []}

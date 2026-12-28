@@ -7,17 +7,23 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup
 
 from app.author_email_extractor import build_author_email_records, is_editorial_email
-from app.publisher_metadata import parse_jats_xml
+from app.publisher_metadata import extract_publisher_html_metadata, parse_jats_xml
 from app.repository_metadata import (
     clean_text,
+    extract_version_info,
     make_empty_repository_record,
     normalize_doi,
     set_field,
     validate_repository_record,
 )
+from app.repository_pdf_handler import is_supplementary_file_url
 
 
 def _split_author_string(raw: str) -> list[str]:
@@ -264,12 +270,41 @@ def parse_crossref_item(
     set_field(rec, "publication_type", item.get("type"), "CROSSREF_API", 0.92)
     set_field(rec, "article_url", item.get("URL") or (f"https://doi.org/{doi}" if doi else None), "CROSSREF_API", 0.95)
 
-    for dk in ("published-online", "published-print", "issued", "created"):
+    for dk in ("published-online", "published-print", "posted", "issued", "created"):
         dp = ((item.get(dk) or {}).get("date-parts") or [[]])[0]
         if dp:
             date_str = "-".join(f"{int(x):02d}" if i > 0 else f"{int(x):04d}" for i, x in enumerate(dp[:3]))
             set_field(rec, "publication_date", date_str, "CROSSREF_API", 0.92)
             break
+
+    # Submission / revision dates, license, version & canonical article identity.
+    for sub_k in ("accepted", "submitted", "created"):
+        dp = ((item.get(sub_k) or {}).get("date-parts") or [[]])[0]
+        if dp:
+            d_str = "-".join(f"{int(x):02d}" if i > 0 else f"{int(x):04d}" for i, x in enumerate(dp[:3]))
+            if sub_k == "created" and not rec.get("submission_date"):
+                set_field(rec, "submission_date", d_str, "CROSSREF_API", 0.85)
+            elif d_str not in rec["revision_dates"]:
+                rec["revision_dates"].append(d_str)
+    licenses = item.get("license") or []
+    if isinstance(licenses, list) and licenses and isinstance(licenses[0], dict) and licenses[0].get("URL"):
+        set_field(rec, "license", licenses[0]["URL"], "CROSSREF_API", 0.90)
+
+    primary_url = ((item.get("resource") or {}).get("primary") or {}).get("URL")
+    if primary_url:
+        set_field(rec, "article_url", primary_url, "CROSSREF_API", 0.96, overwrite=True)
+
+    canon_id, vtag = extract_version_info(doi=doi, article_url=rec.get("article_url"))
+    rec["canonical_article_id"] = canon_id
+    rec["version"] = vtag
+
+    # Link published peer-reviewed version DOI when Crossref declares relation.is-preprint-of.
+    ext: dict[str, Any] = {"repository_record_id": doi} if doi else {}
+    rel_preprint_of = ((item.get("relation") or {}).get("is-preprint-of") or [])
+    if rel_preprint_of and isinstance(rel_preprint_of[0], dict) and rel_preprint_of[0].get("id"):
+        ext["published_version_doi"] = normalize_doi(rel_preprint_of[0]["id"]) or rel_preprint_of[0]["id"]
+    if item.get("group-title"):
+        rec["subject_categories"] = [clean_text(item["group-title"])] if clean_text(item["group-title"]) else []
 
     raw_authors = item.get("author") or []
     authors: list[dict[str, Any]] = []
@@ -297,13 +332,13 @@ def parse_crossref_item(
 
     for lnk in (item.get("link") or []):
         ct = str(lnk.get("content-type") or "").lower()
-        u = lnk.get("URL")
-        if u and "pdf" in ct:
-            set_field(rec, "pdf_url", u, "CROSSREF_API", 0.85)
-            break
+        u = str(lnk.get("URL") or "").strip()
+        if u and ("pdf" in ct or u.lower().split("?", 1)[0].endswith(".pdf")):
+            if not is_supplementary_file_url(u):
+                set_field(rec, "pdf_url", u, "CROSSREF_API", 0.88)
+                break
 
-    if doi:
-        rec["external_ids"] = {"repository_record_id": doi}
+    rec["external_ids"] = ext
     rec["extraction_status"] = "API_METADATA"
     validate_repository_record(rec)
     return rec
@@ -471,8 +506,204 @@ def parse_scielo_articlemeta_item(item: dict[str, Any]) -> dict[str, Any]:
     return rec
 
 
+def parse_preprints_org_subject_html(html_text: str, base_url: str = "https://www.preprints.org/") -> list[dict[str, Any]]:
+    """Parse server-rendered Preprints.org ``/subject/browse/...`` listing cards.
+
+    Extracts title, ordered authors, abstract, categories, publication type, DOI,
+    version, canonical ID, and article URL without touching Akamai-gated endpoints.
+    """
+    if not html_text:
+        return []
+    soup = BeautifulSoup(html_text, "lxml")
+    records: list[dict[str, Any]] = []
+    seen_dois: set[str] = set()
+
+    for a in soup.select('a[href*="/manuscript/"]'):
+        href = (a.get("href") or "").strip()
+        if not re.search(r"/manuscript/\d+\.\d+/v\d+", href):
+            continue
+        full_url = urljoin(base_url, href)
+        doi_m = re.search(r"/manuscript/(\d+\.\d+)/(v\d+)", href)
+        doi = f"10.20944/preprints{doi_m.group(1)}.{doi_m.group(2)}" if doi_m else None
+        if doi and doi in seen_dois:
+            continue
+        if doi:
+            seen_dois.add(doi)
+
+        # Locate enclosing preprint card block.
+        card = a.find_parent(["div", "article", "li"])
+        for _ in range(4):
+            if card and card.parent and len(card.get_text(" ", strip=True)) < 260:
+                card = card.parent
+        if card is None:
+            continue
+
+        rec = make_empty_repository_record("preprints_org", "Preprints.org", "PREPRINTS_ORG_SUBJECT_HTML")
+        set_field(rec, "article_url", full_url, "PREPRINTS_ORG_SUBJECT_HTML", 0.96)
+        set_field(rec, "doi", normalize_doi(doi), "PREPRINTS_ORG_SUBJECT_HTML", 0.98)
+        set_field(rec, "is_open_access", True, "PREPRINTS_ORG_SUBJECT_HTML", 0.95)
+        canon_id, vtag = extract_version_info(doi=doi, article_url=full_url)
+        rec["canonical_article_id"] = canon_id
+        rec["version"] = vtag
+        rec["external_ids"] = {"repository_record_id": doi_m.group(1) if doi_m else None}
+
+        # Category/type tags inside card.
+        tags = [clean_text(t.get_text(" ", strip=True)) for t in card.select(".m-tag")]
+        tags = [t for t in tags if t]
+        if tags:
+            set_field(rec, "publication_type", tags[0], "PREPRINTS_ORG_SUBJECT_HTML", 0.88)
+            rec["subject_categories"] = tags[1:]
+
+        # Title from heading link pointing to manuscript without /vN or strongest heading.
+        title_el = card.select_one('a[href*="/manuscript/"]:not([href*="/v"]), h2, h3, h4')
+        title_txt = clean_text(title_el.get_text(" ", strip=True)) if title_el else None
+        if title_txt and not title_txt.startswith("http"):
+            set_field(rec, "title", title_txt, "PREPRINTS_ORG_SUBJECT_HTML", 0.95)
+
+        card_txt = clean_text(card.get_text(" ", strip=True)) or ""
+        abs_m = re.search(r"Abstract:\s*(.+?)(?:\s+doi\.org/|\s+https://doi\.org/|\s+Posted:|$)", card_txt, re.I)
+        if abs_m:
+            set_field(rec, "abstract", clean_text(abs_m.group(1)), "PREPRINTS_ORG_SUBJECT_HTML", 0.92)
+        date_m = re.search(r"Posted:\s*(\d{1,2}\s+[A-Za-z]+\s+\d{4}|\d{4}-\d{2}-\d{2})", card_txt)
+        if date_m:
+            set_field(rec, "publication_date", date_m.group(1), "PREPRINTS_ORG_SUBJECT_HTML", 0.88)
+
+        # Authors typically appear between title and "Abstract:".
+        if title_txt and abs_m:
+            start_idx = card_txt.find(title_txt)
+            end_idx = card_txt.find("Abstract:")
+            if start_idx >= 0 and end_idx > start_idx + len(title_txt):
+                raw_auth_seg = card_txt[start_idx + len(title_txt): end_idx].strip(" ,;·•")
+                if 3 <= len(raw_auth_seg) <= 500:
+                    set_field(rec, "authors", _format_authors_list(_split_author_string(raw_auth_seg), "PREPRINTS_ORG_SUBJECT_HTML"), "PREPRINTS_ORG_SUBJECT_HTML", 0.88)
+
+        rec["extraction_status"] = "HTML_LISTING_METADATA"
+        validate_repository_record(rec)
+        if rec.get("title"):
+            records.append(rec)
+    return records
+
+
+def parse_preprints_org_rss_xml(xml_text: str) -> list[dict[str, Any]]:
+    """Parse official Preprints.org RSS 2.0 feed items."""
+    if not xml_text or "<item" not in xml_text:
+        return []
+    try:
+        root = ET.fromstring(xml_text.encode("utf-8") if isinstance(xml_text, str) else xml_text)
+    except ET.ParseError:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in root.findall(".//item"):
+        link = clean_text(item.findtext("link"))
+        title = clean_text(item.findtext("title"))
+        desc = clean_text(item.findtext("description"))
+        pub_raw = clean_text(item.findtext("pubDate"))
+        cats = [clean_text(c.text) for c in item.findall("category") if clean_text(c.text)]
+        if not title or not link:
+            continue
+        pub_date = None
+        if pub_raw:
+            try:
+                pub_date = parsedate_to_datetime(pub_raw).date().isoformat()
+            except Exception:
+                pub_date = pub_raw
+        rec = make_empty_repository_record("preprints_org", "Preprints.org", "PREPRINTS_ORG_RSS")
+        set_field(rec, "title", title, "PREPRINTS_ORG_RSS", 0.94)
+        set_field(rec, "article_url", link, "PREPRINTS_ORG_RSS", 0.95)
+        set_field(rec, "abstract", desc, "PREPRINTS_ORG_RSS", 0.92)
+        set_field(rec, "publication_date", pub_date, "PREPRINTS_ORG_RSS", 0.94)
+        set_field(rec, "keywords", cats, "PREPRINTS_ORG_RSS", 0.88)
+        set_field(rec, "is_open_access", True, "PREPRINTS_ORG_RSS", 0.95)
+        set_field(rec, "publication_type", "preprint", "PREPRINTS_ORG_RSS", 0.95)
+        rec["subject_categories"] = cats
+        m_id = re.search(r"/manuscript/(\d+\.\d+)(?:/(v\d+))?", link)
+        if m_id:
+            v = m_id.group(2) or "v1"
+            doi = f"10.20944/preprints{m_id.group(1)}.{v}"
+            set_field(rec, "doi", normalize_doi(doi), "PREPRINTS_ORG_RSS", 0.90)
+            rec["canonical_article_id"], rec["version"] = extract_version_info(doi=doi, article_url=link)
+            rec["external_ids"] = {"repository_record_id": m_id.group(1)}
+        rec["extraction_status"] = "RSS_METADATA"
+        validate_repository_record(rec)
+        out.append(rec)
+    return out
+
+
+def parse_article_html_enrichment(html_text: str, article_url: str) -> dict[str, Any]:
+    """Extract citation_*, dc.*, JSON-LD, direct PDF URL, XML URL, and supplementary files."""
+    if not html_text:
+        return {}
+    meta = extract_publisher_html_metadata(html_text, article_url)
+    soup = BeautifulSoup(html_text, "lxml")
+
+    pdf_url = None
+    xml_url = None
+    supp_files: list[str] = []
+    version_num = None
+    related_dois: list[str] = []
+
+    m_pdf = soup.select_one('meta[name="citation_pdf_url"]')
+    if m_pdf and m_pdf.get("content"):
+        pdf_url = urljoin(article_url, m_pdf["content"].strip())
+    m_xml = soup.select_one('meta[name="citation_xml_url"]')
+    if m_xml and m_xml.get("content"):
+        xml_url = urljoin(article_url, m_xml["content"].strip())
+    m_ver = soup.select_one('meta[name="citation_version_number"]')
+    if m_ver and m_ver.get("content"):
+        version_num = m_ver["content"].strip()
+    for m_rel in soup.select('meta[name="dc.relation"]'):
+        val = (m_rel.get("content") or "").strip()
+        if val:
+            related_dois.append(val)
+
+    for a in soup.select("a[href]"):
+        raw = (a.get("href") or "").strip()
+        if not raw or raw.startswith(("#", "javascript:", "mailto:")):
+            continue
+        full = urljoin(article_url, raw)
+        txt = clean_text(a.get_text(" ", strip=True)) or ""
+        if is_supplementary_file_url(full, txt):
+            if full not in supp_files:
+                supp_files.append(full)
+        elif not pdf_url and (".pdf" in full.lower().split("?", 1)[0] or "download pdf" in txt.lower()):
+            pdf_url = full
+
+    meta["pdf_url"] = pdf_url
+    meta["xml_url"] = xml_url
+    meta["supplementary_files"] = supp_files
+    meta["version_number"] = version_num
+    meta["related_dois"] = related_dois
+    return meta
+
+
+def merge_repository_metadata(primary: dict[str, Any], secondary: dict[str, Any]) -> dict[str, Any]:
+    """Enrich ``primary`` with missing fields from ``secondary`` without overwriting stronger data."""
+    for fld in (
+        "title", "doi", "canonical_article_id", "version", "abstract", "publication_date",
+        "submission_date", "license", "article_url", "pdf_url", "xml_url", "publication_type",
+        "corresponding_author", "corresponding_email",
+    ):
+        if not primary.get(fld) and secondary.get(fld):
+            primary[fld] = secondary[fld]
+            if (secondary.get("field_sources") or {}).get(fld):
+                primary.setdefault("field_sources", {})[fld] = secondary["field_sources"][fld]
+            if (secondary.get("field_confidence") or {}).get(fld) is not None:
+                primary.setdefault("field_confidence", {})[fld] = secondary["field_confidence"][fld]
+    if not primary.get("authors") and secondary.get("authors"):
+        primary["authors"] = list(secondary["authors"])
+        primary["field_sources"]["authors"] = (secondary.get("field_sources") or {}).get("authors", "SECONDARY")
+    for lf in ("affiliations", "keywords", "subject_categories", "revision_dates", "supplementary_files", "emails", "unassigned_emails", "editorial_emails"):
+        primary[lf] = list(dict.fromkeys(list(primary.get(lf) or []) + list(secondary.get(lf) or [])))
+    ext = dict(primary.get("external_ids") or {})
+    for k, v in (secondary.get("external_ids") or {}).items():
+        if v and not ext.get(k):
+            ext[k] = v
+    primary["external_ids"] = ext
+    return primary
+
+
 def enrich_record_with_pdf_metadata(record: dict[str, Any], pdf_info: dict[str, Any]) -> dict[str, Any]:
-    """Attach validated PDF info and fill missing authors/DOI/emails from PDF metadata."""
+    """Attach validated PDF info and fill missing metadata WITHOUT overwriting HTML/JATS."""
     record["pdf_info"] = {k: v for k, v in pdf_info.items() if k != "pdf_metadata"}
     pm = pdf_info.get("pdf_metadata") or {}
     if not pm:
@@ -492,17 +723,19 @@ def enrich_record_with_pdf_metadata(record: dict[str, Any], pdf_info: dict[str, 
             corresponding_email=pm.get("corresponding_email") or record.get("corresponding_email"),
             source="PDF_CONTEXT",
         )
-        if built.get("authors") and not any(a.get("email") for a in (record.get("authors") or [])):
-            # Merge matched emails back onto existing ordered authors without losing affiliations.
-            em_by_name = {a["name"]: a for a in built["authors"] if a.get("email")}
-            for a in (record.get("authors") or []):
+        # Merge matched non-editorial emails back onto existing ordered authors without losing affiliations.
+        editorial_set = {e.lower() for e in (built.get("editorial_emails") or [])}
+        em_by_name = {a["name"]: a for a in (built.get("authors") or []) if a.get("email") and a["email"].lower() not in editorial_set}
+        for a in (record.get("authors") or []):
+            if not a.get("email"):
                 hit = em_by_name.get(a["name"])
                 if hit:
                     a["email"] = hit["email"]
                     a["email_match_source"] = hit.get("email_match_source")
                     a["email_match_confidence"] = hit.get("email_match_confidence")
-        record["emails"] = list(dict.fromkeys(list(record.get("emails") or []) + list(built.get("emails") or [])))
-        record["unassigned_emails"] = list(dict.fromkeys(list(record.get("unassigned_emails") or []) + list(built.get("unassigned_emails") or [])))
+        clean_emails = [e for e in (built.get("emails") or []) if e.lower() not in editorial_set]
+        record["emails"] = list(dict.fromkeys(list(record.get("emails") or []) + clean_emails))
+        record["unassigned_emails"] = list(dict.fromkeys(list(record.get("unassigned_emails") or []) + [e for e in (built.get("unassigned_emails") or []) if e.lower() not in editorial_set]))
         record["editorial_emails"] = list(dict.fromkeys(list(record.get("editorial_emails") or []) + list(built.get("editorial_emails") or [])))
     validate_repository_record(record)
     return record

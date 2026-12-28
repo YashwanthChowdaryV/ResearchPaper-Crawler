@@ -88,6 +88,7 @@ def matches_keyword_and_filters(record: dict[str, Any], q: RepositoryQuery) -> b
         str(record.get("title") or ""),
         str(record.get("abstract") or ""),
         " ".join(record.get("keywords") or []),
+        " ".join(record.get("subject_categories") or []),
         str(record.get("publication_type") or ""),
     ]).casefold()
     kw = (q.keyword or "").strip().casefold()

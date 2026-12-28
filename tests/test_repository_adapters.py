@@ -39,19 +39,23 @@ async def _run_all():
         res = await get_repository_adapter("csh_preprint").search(None, resolve_repository_spec("medrxiv"), q)
         assert res["strategy_used"] == "BIORXIV_CONTENT_API" and len(res["records"]) == 1
 
-    # Preprints.org, JMIR, SSRN -> Crossref mocks
-    cr_mock = {"status_code": 200, "total": 1, "items": [{"title": ["CR Paper"], "DOI": "10.2196/1", "author": [{"given": "Ada", "family": "Lovelace"}]}]}
-    with patch("app.repository_adapters.crossref_works_search", new=AsyncMock(return_value=cr_mock)):
+    # Preprints.org, JMIR, SSRN -> Crossref mocks (with keyword matching!)
+    cr_mock = {"status_code": 200, "total": 1, "items": [{"title": ["Neurology CR Paper"], "DOI": "10.2196/1", "author": [{"given": "Ada", "family": "Lovelace"}]}]}
+    with patch("app.repository_adapters.crossref_works_search", new=AsyncMock(return_value=cr_mock)), \
+         patch("app.repository_adapters.preprints_org_subject_page", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/", "gated": False, "html": ""})), \
+         patch("app.repository_adapters.preprints_org_rss_feed", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/rss/x.xml", "xml": ""})), \
+         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://x", "gated": True, "html": ""})):
         for repo_id in ("preprints_org", "jmir_preprints", "ssrn_health"):
             spec = resolve_repository_spec(repo_id)
             res = await get_repository_adapter(spec).search(None, spec, q)
             assert len(res["records"]) == 1
 
-    # Research Square -> EPMC PPR
-    with patch("app.repository_adapters.europe_pmc_search", new=AsyncMock(return_value=ep_hit)):
+    # Research Square -> EPMC PPR + HTML enrichment
+    with patch("app.repository_adapters.europe_pmc_search", new=AsyncMock(return_value=ep_hit)), \
+         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://www.researchsquare.com/article/rs-1/v1", "gated": False, "html": ""})):
         spec = resolve_repository_spec("researchsquare")
         res = await get_repository_adapter(spec).search(None, spec, q)
-        assert res["strategy_used"] == "EUROPE_PMC_PPR"
+        assert "EUROPE_PMC_PPR" in res["strategy_used"]
 
     # OSF -> falls back to Crossref when OSF v2 returns 500
     with patch("app.repository_adapters.osf_preprints_search", new=AsyncMock(return_value={"status_code": 500, "data": []})), \
@@ -60,17 +64,19 @@ async def _run_all():
         res = await get_repository_adapter(spec).search(None, spec, q)
         assert res["strategy_used"] == "CROSSREF_PREFIX_API"
 
-    # SciELO -> ArticleMeta fallback when EPMC empty
-    with patch("app.repository_adapters.europe_pmc_search", new=AsyncMock(return_value={"status_code": 200, "hit_count": 0, "results": []})), \
+    # SciELO -> Crossref 10.1590 keyword-filtered or ArticleMeta fallback strictly filtered!
+    with patch("app.repository_adapters.crossref_works_search", new=AsyncMock(return_value={"status_code": 200, "total": 0, "items": []})), \
+         patch("app.repository_adapters.europe_pmc_search", new=AsyncMock(return_value={"status_code": 200, "hit_count": 0, "results": []})), \
          patch("app.repository_adapters.scielo_articlemeta_identifiers", new=AsyncMock(return_value={"status_code": 200, "objects": [{"code": "S123", "collection": "scl"}]})), \
-         patch("app.repository_adapters.scielo_articlemeta_detail", new=AsyncMock(return_value={"code": "S123", "article": {"v12": [{"_": "SciELO Paper"}], "v10": [{"n": "Ana", "s": "Lima"}]}})):
+         patch("app.repository_adapters.scielo_articlemeta_detail", new=AsyncMock(return_value={"code": "S123", "article": {"v12": [{"_": "Neurology in Brazil"}], "v10": [{"n": "Ana", "s": "Lima"}]}})):
         spec = resolve_repository_spec("scielo")
         res = await get_repository_adapter(spec).search(None, spec, q)
-        assert res["strategy_used"] == "SCIELO_ARTICLEMETA_API" and res["records"][0]["title"] == "SciELO Paper"
+        assert res["strategy_used"] == "SCIELO_ARTICLEMETA_FILTERED" and res["records"][0]["title"] == "Neurology in Brazil"
 
-    # F1000 / Wellcome -> shared adapter
+    # F1000 / Wellcome -> shared adapter + HTML PDF resolution
     with patch("app.repository_adapters.europe_pmc_search", new=AsyncMock(return_value=ep_hit)), \
-         patch("app.repository_adapters.europe_pmc_fulltext_xml", new=AsyncMock(return_value=MINI_JATS)):
+         patch("app.repository_adapters.europe_pmc_fulltext_xml", new=AsyncMock(return_value=MINI_JATS)), \
+         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://f1000research.com/articles/1-1/v1", "gated": False, "html": ""})):
         for rid in ("f1000research", "wellcome_open_research"):
             spec = resolve_repository_spec(rid)
             res = await get_repository_adapter(spec).search(None, spec, q)
