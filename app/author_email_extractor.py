@@ -246,9 +246,9 @@ def _deobfuscate(text: str) -> str:
     text = re.sub(r"(?<=[A-Za-z0-9._%+-])@[ \t]+(?=[A-Za-z0-9.-])", "@", text)
 
     # Safe line-wrap repairs ONLY:
-    # 1. Domain wrapped after hyphen: "user@uni-\nkonstanz.de" -> "user@uni-konstanz.de"
+    # 1. Domain wrapped after hyphen (ASCII or Unicode): "user@uni-\nkonstanz.de" -> "user@uni-konstanz.de"
     text = re.sub(
-        r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*[A-Za-z0-9])-[ \t]*\r?\n[ \t]*([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,18})\b",
+        r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]*[A-Za-z0-9])[-\u2010\u2011\u2012\u2013\u2212][ \t]*\r?\n[ \t]*([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,18})\b",
         r"\1-\2",
         text,
     )
@@ -266,10 +266,11 @@ def _deobfuscate(text: str) -> str:
         r"\1\2",
         text,
     )
-    # 4. Local part wrapped with trailing hyphen: "puerto-\nmontt1972@hotmail.com"
+    # 4. Local part wrapped with trailing hyphen (ASCII or Unicode):
+    #    "puerto-\nmontt1972@hotmail.com" / "complexityre‐\nsearch@yahoo.com"
     #    Drop the line-break hyphen (common in justified PDF columns).
     text = re.sub(
-        r"\b([A-Za-z0-9._%+]+)-[ \t]*\r?\n[ \t]*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,18})\b",
+        r"\b([A-Za-z0-9._%+]+)[-\u2010\u2011\u2012\u2013\u2212][ \t]*\r?\n[ \t]*([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,18})\b",
         r"\1\2",
         text,
     )
@@ -796,6 +797,46 @@ def build_author_email_records(
         em = normalize_email(str(item.get("email", "")))
         if em in all_emails:
             evidence_by_email.setdefault(em, []).append(item)
+
+    # Priority 2b: Explicit single-author '*' correspondence marker (common in MDPI / Preprints.org),
+    # e.g. "Carmen M. Galvez-Sánchez 1,2 *, ..." + "* Correspondence: carmengs@um.es".
+    # Only assigns when EXACTLY ONE unassigned author carries the '*' marker.
+    assigned_emails = {a["email"] for a in authors if a.get("email")}
+    corr_star_line_re = re.compile(r"^\s*\*\s*correspond(?:ence|ing)?\b", re.I)
+    for email in all_emails:
+        if email in assigned_emails:
+            continue
+        for item in evidence_by_email.get(email, []):
+            line_txt = str(item.get("line_text") or "")
+            if not (item.get("is_correspondence_labeled") and corr_star_line_re.search(line_txt)):
+                continue
+            bctx = str(item.get("before_context") or item.get("context") or "")
+            if not bctx:
+                continue
+            # Keep punctuation/symbols (especially '*') intact while folding accents.
+            starred: list[dict] = []
+            bctx_star = "".join(
+                ch for ch in unicodedata.normalize("NFKD", _clean(bctx).casefold())
+                if not unicodedata.combining(ch)
+            )
+            for author in authors:
+                if author.get("email"):
+                    continue
+                parts = _significant_parts(author["name"])
+                if not parts:
+                    continue
+                surname = parts[-1]
+                if len(surname) < 3:
+                    continue
+                if re.search(rf"\b{re.escape(surname)}[\d,\s†‡§¶]{{0,14}}\*", bctx_star):
+                    starred.append(author)
+            if len(starred) == 1:
+                ev_src = item.get("source") or "text_context"
+                starred[0]["email"] = email
+                starred[0]["email_match_source"] = f"correspondence_asterisk:{ev_src}"
+                starred[0]["email_match_confidence"] = 0.97
+                assigned_emails.add(email)
+                break
 
     # Priority 3: Bounded local context match (same-line before_segment strongest,
     # then before_context stopping at previous email/section break, then context).
