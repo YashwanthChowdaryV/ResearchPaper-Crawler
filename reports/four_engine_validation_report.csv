@@ -1,0 +1,8 @@
+﻿engine,site,status,records,titles,with_authors,emails_found,emails_matched,editorial_filtered,firebase_saved,sample_emails
+publisher,frontiersin.org,FULL_EXTRACTION,2,2,2,2,2,0,0,Victor Ryzhenko<ryzhenko.victor@gmail.com>; Michel Goldman<mgoldman@i3health.eu>
+custom_archive,www.jelsciences.com,FULL_EXTRACTION,1,1,1,1,1,1,0,Przemyslaw Waliszewski<complexityresearch@yahoo.com>
+custom_archive,aucpp.ro,FULL_EXTRACTION,1,1,1,3,3,0,0,Victor Ayodeji FEHINTOLA<fehintolavictor9@gmail.com>; Habeeb Omoponle ADEWUYI<adewuyihabeeb@gmail.com>; Tobi Moses OGUNNIYI<t.m.ogunniyi@wlv.ac.uk>
+medical_repository,preprints.org (1733.v1),FULL_EXTRACTION,1,1,1,1,1,0,0,Katarzyna Starowicz<starow@if-pan.krakow.pl>
+medical_repository,preprints.org (0989.v1),FULL_EXTRACTION,1,1,1,1,1,0,0,Carmen M. Galvez-Sánchez<carmengs@um.es>
+medical_repository,medrxiv.org,FULL_EXTRACTION,1,1,1,1,0,0,0,UNASSIGNED<kellington@austin.utexas.edu>
+ojs (verified baseline CSV),exports/cleaned_titles_authors_emails.csv,VERIFIED_BASELINE,392,392,377,350,308,0,0,308/392 articles with matched author_email

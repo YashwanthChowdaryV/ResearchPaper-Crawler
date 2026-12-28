@@ -141,6 +141,62 @@ async def run_job(args):
             )
             return
 
+        if engine == "medical_repository":
+            from app.repository_crawler import MedicalRepositoryCrawler
+
+            persist_to_firestore = not bool(getattr(args, "dry_run", False))
+            download_pdfs = not bool(getattr(args, "no_download_pdfs", False))
+
+            async with MedicalRepositoryCrawler() as repo_crawler:
+                result = await repo_crawler.crawl(
+                    repository_url=args.journal_url,
+                    keyword=args.keyword,
+                    date_from=getattr(args, "date_from", None),
+                    date_to=getattr(args, "date_to", None),
+                    subject=getattr(args, "subject", None),
+                    max_articles=args.max_pdfs,
+                    download_pdfs=download_pdfs,
+                    extract_metadata=True,
+                    persist_to_firestore=persist_to_firestore,
+                )
+
+            diag = result.get("diagnostics") or {}
+            records = result.get("records") or []
+            persist_job_update(job_id, {
+                "status": "COMPLETED",
+                "engine": "medical_repository",
+                "platform": "medical_repository",
+                "repository_id": result.get("repository_id"),
+                "repository_name": result.get("repository_name"),
+                "adapter_used": result.get("adapter_used"),
+                "support_status": result.get("support_status"),
+                "source_strategy": result.get("strategy_used"),
+                "completed_at": utcnow(),
+                "discovered_article_count": result.get("total_available", 0),
+                "matching_pdf_count": result.get("article_count", 0),
+                "pdf_downloaded_count": diag.get("pdf_downloaded", 0),
+                "pdf_validated_count": diag.get("pdf_validated", 0),
+                "valid_titles_count": sum(1 for r in records if r.get("title")),
+                "valid_authors_count": sum(1 for r in records if r.get("authors")),
+                "emails_found_count": sum(len(r.get("emails") or []) for r in records),
+                "emails_matched_count": sum(
+                    1 for r in records for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
+                ),
+                "firebase_saved_count": diag.get("firebase_saved", 0),
+                "failure_category": diag.get("failure_category"),
+                "error_count": len(diag.get("errors") or []),
+            })
+
+            print(
+                f"[WORKER] Completed medical_repository {job_id}: "
+                f"{result.get('article_count', 0)} records, "
+                f"adapter={result.get('adapter_used')}, "
+                f"support_status={result.get('support_status')}, "
+                f"strategy={result.get('strategy_used')}",
+                flush=True,
+            )
+            return
+
         async with OJSCrawler() as crawler:
             result = await crawler.crawl(
                 journal_url=args.journal_url,
@@ -222,7 +278,10 @@ def main():
     parser.add_argument("--max-pdfs", type=int, required=True)
     parser.add_argument("--force-reprocess", action="store_true", default=False)
     parser.add_argument("--skip-existing", action="store_true", default=False)
-    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive"], default="ojs")
+    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive", "medical_repository"], default="ojs")
+    parser.add_argument("--subject", default=None)
+    parser.add_argument("--date-from", default=None)
+    parser.add_argument("--date-to", default=None)
     parser.add_argument("--no-download-pdfs", action="store_true", default=False)
     parser.add_argument("--no-public-api-fallback", action="store_true", default=False)
     parser.add_argument("--dry-run", action="store_true", default=False)

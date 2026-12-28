@@ -48,9 +48,11 @@ async def _test_cross_repository_crawl_dedup():
 
 def test_existing_main_app_and_csv_untouched():
     routes = {r.path for r in main_app.routes}
+    assert "/api/v1/crawl/ojs" in routes
     assert "/api/v1/crawl/publisher" in routes
-    # Repository engine intentionally NOT mounted into main app until unified integration.
-    assert "/api/v1/crawl/repository" not in routes
+    assert "/api/v1/crawl/custom-archive" in routes
+    # Unified 4-engine integration branch mounts the repository engine route.
+    assert "/api/v1/crawl/repository" in routes
     assert export_clean_csv.CSV_COLUMNS == [
         "article_url", "title", "title_source", "author_order", "author_name",
         "author_source", "author_email", "email_match_confidence",
