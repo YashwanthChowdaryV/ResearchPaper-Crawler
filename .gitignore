@@ -16,8 +16,13 @@ temp/
 .adapter_profiles_*.tmp
 .publisher_profiles_*.tmp
 data/publisher_profiles.json
+data/repository_profiles.json
+.repository_profiles_*.tmp
 data/pdfs/*.pdf
+data/repository_pdfs/*.pdf
 .pytest_cache/
 .mypy_cache/
 .idea/
 .vscode/
+
+data/custom_archive_profiles.json

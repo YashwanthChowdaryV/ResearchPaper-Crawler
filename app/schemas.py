@@ -38,3 +38,25 @@ class PublisherCrawlRequest(BaseModel):
     download_pdfs: bool = True
     persist_to_firestore: bool = True
     enable_public_api_fallback: bool = True
+
+
+class CustomArchiveCrawlRequest(BaseModel):
+    journal_url: HttpUrl
+    keyword: str = Field(default="", max_length=200)
+    max_pages: int | None = Field(default=3, ge=1, le=200)
+    max_pdfs: int | None = Field(default=3, ge=1, le=500)
+    download_pdfs: bool = True
+    persist_to_firestore: bool = True
+
+
+class MedicalRepositoryCrawlRequest(BaseModel):
+    journal_url: HttpUrl
+    keyword: str = Field(min_length=1, max_length=200)
+    max_pages: int | None = Field(default=1, ge=1, le=200)
+    max_pdfs: int | None = Field(default=5, ge=1, le=500)
+    subject: str | None = Field(default=None, max_length=120)
+    date_from: str | None = Field(default=None, max_length=20)
+    date_to: str | None = Field(default=None, max_length=20)
+    download_pdfs: bool = True
+    extract_metadata: bool = True
+    persist_to_firestore: bool = False

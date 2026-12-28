@@ -11,13 +11,18 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from app.author_email_extractor import build_author_email_records
+from urllib.parse import urlparse
+
+from app.author_email_extractor import (
+    build_author_email_records,
+    classify_email,
+    is_editorial_email,
+)
 from app.metadata_extractor import extract_pdf_metadata
 from app.publisher_metadata import (
     clean_display_text,
     extract_publisher_html_metadata,
     is_bad_title,
-    is_editorial_email,
     is_valid_author_name,
     normalize_author_key,
     parse_jats_xml,
@@ -215,13 +220,14 @@ def parse_publisher_article(
             author_source = None
             combined_names = []
 
-        cand_emails = []
-        editorial_emails = []
+        journal_domain = urlparse(article_url or "").netloc.lower().lstrip("www.") or None
+        cand_emails: list[str] = []
+        editorial_emails: list[str] = []
         for raw_em in list(pdf_meta.get("emails") or []) + list(html_meta.get("emails") or []):
             if not raw_em:
                 continue
             low = raw_em.strip().lower()
-            if is_editorial_email(low):
+            if is_editorial_email(low, journal_domain=journal_domain):
                 if low not in editorial_emails:
                     editorial_emails.append(low)
             elif low not in cand_emails:
@@ -234,10 +240,16 @@ def parse_publisher_article(
             corresponding_author=pdf_meta.get("corresponding_author"),
             corresponding_email=pdf_meta.get("corresponding_email"),
             source=author_source or "unknown",
+            journal_domain=journal_domain,
         )
         merged_authors = _dedup_author_records(built["authors"])
-        all_emails = list(built.get("emails") or cand_emails)
-        unassigned_emails = list(built.get("unassigned_emails") or [])
+        for ed_em in (built.get("editorial_emails") or []):
+            if ed_em not in editorial_emails:
+                editorial_emails.append(ed_em)
+        # Do NOT fall back to cand_emails when built["emails"] is empty: that
+        # previously leaked filtered editorial addresses back into article emails.
+        all_emails = [em for em in (built.get("emails") or []) if em not in editorial_emails]
+        unassigned_emails = [em for em in (built.get("unassigned_emails") or []) if em not in editorial_emails]
 
     doi = jats_meta.get("doi") or html_meta.get("doi") or pdf_meta.get("doi")
     affiliations = list(dict.fromkeys(list(jats_meta.get("affiliations") or []) + list(html_meta.get("affiliations") or [])))
@@ -247,8 +259,28 @@ def parse_publisher_article(
     keywords = list(dict.fromkeys(list(jats_meta.get("keywords") or []) + list(html_meta.get("keywords") or [])))
     email_source = (
         "JATS_XML" if jats_meta.get("emails")
-        else ("PDF_CONTEXT" if pdf_meta.get("emails") else ("HTML_META_OR_MAILTO" if html_meta.get("emails") else None))
+        else ("PDF_CONTEXT" if pdf_meta.get("emails") else ("HTML_META_OR_MAILTO" if (all_emails or editorial_emails) else None))
     )
+
+    # Additive explicit email classification breakdown (preserves shared correspondence emails).
+    matched_author_emails = {a["email"].lower() for a in merged_authors if a.get("email")}
+    corr_email_val = (jats_meta.get("corresponding_email") or pdf_meta.get("corresponding_email") or "").strip().lower()
+    corresponding_emails: list[str] = []
+    if corr_email_val and corr_email_val not in editorial_emails:
+        corresponding_emails.append(corr_email_val)
+    email_classifications: dict[str, str] = {}
+    for em in editorial_emails:
+        email_classifications[em] = "editorial"
+    for em in all_emails:
+        low_em = em.lower()
+        if low_em in corresponding_emails:
+            email_classifications[em] = "corresponding_author"
+        elif low_em in matched_author_emails:
+            email_classifications[em] = "author"
+        elif classify_email(low_em) == "editorial":
+            email_classifications[em] = "editorial"
+        else:
+            email_classifications[em] = "unassigned"
 
     verification = _compute_verification(
         html_title=jats_meta.get("title") or html_title,
@@ -297,10 +329,12 @@ def parse_publisher_article(
         "affiliations": affiliations,
         "corresponding_author": jats_meta.get("corresponding_author") or pdf_meta.get("corresponding_author"),
         "corresponding_email": jats_meta.get("corresponding_email") or pdf_meta.get("corresponding_email"),
+        "corresponding_emails": corresponding_emails,
         "emails": all_emails,
         "email_source": email_source,
         "unassigned_emails": unassigned_emails,
         "editorial_emails": editorial_emails,
+        "email_classifications": email_classifications,
         "abstract": abstract,
         "publication_date": pub_date,
         "publication_year": pub_year,
