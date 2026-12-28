@@ -302,9 +302,46 @@ def test_08_published_version_relationship_and_09_pdf_separation():
 
 
 def test_10_email_classification():
+    from app.author_email_extractor import build_author_email_records, extract_emails_from_text
     assert is_editorial_email("editorial@preprints.org") is True
     assert is_editorial_email("support@preprints.org") is True
     assert classify_email("k.starowicz@if-pan.krakow.pl") == "author_candidate"
+
+    # Unicode hyphen-wrap repair (e.g. jelsciences.com PDF line wrap).
+    assert extract_emails_from_text("complexityre\u2010\nsearch@yahoo.com") == ["complexityresearch@yahoo.com"]
+    assert extract_emails_from_text("user@uni\u2010\nkonstanz.de") == ["user@uni-konstanz.de"]
+
+    # Single-author '*' correspondence marker (MDPI / Preprints.org).
+    ev_star = {
+        "email": "starow@if-pan.krakow.pl",
+        "source": "pdf_text",
+        "line_text": "* Correspondence: starow@if-pan.krakow.pl",
+        "before_segment": "* Correspondence",
+        "before_context": "Magdalena Białoń †, Marta Kędziora † and Katarzyna Starowicz * Maj Institute * Correspondence",
+        "context": "",
+        "is_correspondence_labeled": True,
+    }
+    res = build_author_email_records(
+        ["Magdalena Białoń", "Marta Kędziora", "Katarzyna Starowicz"],
+        ["starow@if-pan.krakow.pl"],
+        [ev_star],
+    )
+    assert res["authors"][2]["email"] == "starow@if-pan.krakow.pl"
+    assert res["authors"][2]["email_match_source"] == "correspondence_asterisk:pdf_text"
+    assert res["unassigned_emails"] == []
+
+    # Ambiguous '*' marker on TWO authors must NOT guess!
+    ev_ambig = {
+        "email": "shared@example.edu",
+        "source": "pdf_text",
+        "line_text": "* Correspondence: shared@example.edu",
+        "before_segment": "* Correspondence",
+        "before_context": "Alice Alpha *, Bob Beta * Dept * Correspondence",
+        "context": "",
+        "is_correspondence_labeled": True,
+    }
+    res_amb = build_author_email_records(["Alice Alpha", "Bob Beta"], ["shared@example.edu"], [ev_ambig])
+    assert all(a.get("email_match_source") != "correspondence_asterisk:pdf_text" for a in res_amb["authors"])
 
 
 def test_11_version_preservation_and_epmc_orcid():
