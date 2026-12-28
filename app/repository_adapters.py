@@ -578,9 +578,15 @@ REPOSITORY_ADAPTER_REGISTRY: dict[str, BaseRepositoryAdapter] = {
 
 def get_repository_adapter(spec_or_key: RepositoryPlatformSpec | str) -> BaseRepositoryAdapter:
     key = spec_or_key.adapter_key if isinstance(spec_or_key, RepositoryPlatformSpec) else str(spec_or_key)
+    if key == "preprints_org":
+        # Dedicated Stage 3 deep adapter (lazy import avoids circular reference).
+        from app.preprints_org_adapter import PreprintsOrgDeepAdapter
+        if not isinstance(REPOSITORY_ADAPTER_REGISTRY.get("preprints_org"), PreprintsOrgDeepAdapter):
+            REPOSITORY_ADAPTER_REGISTRY["preprints_org"] = PreprintsOrgDeepAdapter()
+        return REPOSITORY_ADAPTER_REGISTRY["preprints_org"]
     if key not in REPOSITORY_ADAPTER_REGISTRY:
         spec = resolve_repository_spec(key)
         if spec:
-            return REPOSITORY_ADAPTER_REGISTRY[spec.adapter_key]
+            return get_repository_adapter(spec.adapter_key)
         raise ValueError(f"Unsupported repository adapter: {key}")
     return REPOSITORY_ADAPTER_REGISTRY[key]

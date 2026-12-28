@@ -39,12 +39,19 @@ async def _run_all():
         res = await get_repository_adapter("csh_preprint").search(None, resolve_repository_spec("medrxiv"), q)
         assert res["strategy_used"] == "BIORXIV_CONTENT_API" and len(res["records"]) == 1
 
-    # Preprints.org, JMIR, SSRN -> Crossref mocks (with keyword matching!)
+    # Preprints.org (Stage 3 deep adapter), JMIR, SSRN -> mocked public sources + Crossref
     cr_mock = {"status_code": 200, "total": 1, "items": [{"title": ["Neurology CR Paper"], "DOI": "10.2196/1", "author": [{"given": "Ada", "family": "Lovelace"}]}]}
     with patch("app.repository_adapters.crossref_works_search", new=AsyncMock(return_value=cr_mock)), \
          patch("app.repository_adapters.preprints_org_subject_page", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/", "gated": False, "html": ""})), \
          patch("app.repository_adapters.preprints_org_rss_feed", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/rss/x.xml", "xml": ""})), \
-         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://x", "gated": True, "html": ""})):
+         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://x", "gated": True, "html": ""})), \
+         patch("app.preprints_org_adapter.preprints_org_subject_page", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/", "gated": False, "html": ""})), \
+         patch("app.preprints_org_adapter.preprints_org_rss_feed", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/rss/x.xml", "xml": ""})), \
+         patch("app.preprints_org_adapter.europe_pmc_search", new=AsyncMock(return_value={"status_code": 200, "hit_count": 0, "results": []})), \
+         patch("app.preprints_org_adapter.crossref_works_search", new=AsyncMock(return_value=cr_mock)), \
+         patch("app.preprints_org_adapter.crossref_work_by_doi", new=AsyncMock(return_value=None)), \
+         patch("app.preprints_org_adapter.fetch_openalex_work_by_doi", new=AsyncMock(return_value=None)), \
+         patch("app.preprints_org_adapter.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://x", "gated": True, "html": ""})):
         for repo_id in ("preprints_org", "jmir_preprints", "ssrn_health"):
             spec = resolve_repository_spec(repo_id)
             res = await get_repository_adapter(spec).search(None, spec, q)

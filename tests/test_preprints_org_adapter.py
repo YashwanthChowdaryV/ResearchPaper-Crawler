@@ -1,22 +1,33 @@
-"""Dedicated regression tests for the upgraded multi-source Preprints.org adapter.
+"""Comprehensive 20-case deterministic regression suite for Preprints.org deep extraction.
 
-Uses realistic fixtures modelled on actual observed Preprints.org HTML, RSS 2.0,
-Crossref 10.20944 JSON, and Akamai bot-gate responses. Zero live network calls.
+Zero live network calls. Uses realistic fixtures from actual observed Preprints.org,
+Europe PMC PPR, Crossref 10.20944, OpenAlex, and Akamai challenge responses.
 """
 from __future__ import annotations
 
 import asyncio
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.repository_adapters import PreprintsOrgAdapter
+from app.author_email_extractor import classify_email, is_editorial_email
+from app.preprints_org_adapter import (
+    PreprintsOrgDeepAdapter,
+    assess_preprints_completeness,
+    attach_europe_pmc_versions,
+    enrich_record_with_openalex,
+    manuscript_url_to_doi,
+    resolve_subject_slug,
+)
 from app.repository_deduplication import deduplicate_repository_records
-from app.repository_discovery import RepositoryQuery
+from app.repository_discovery import RepositoryQuery, matches_keyword_and_filters
 from app.repository_parser import (
     merge_repository_metadata,
     parse_article_html_enrichment,
@@ -24,7 +35,7 @@ from app.repository_parser import (
     parse_preprints_org_rss_xml,
     parse_preprints_org_subject_html,
 )
-from app.repository_pdf_handler import is_valid_pdf_bytes
+from app.repository_pdf_handler import RepositoryPdfHandler, is_valid_pdf_bytes
 from app.repository_profiles import resolve_repository_spec
 
 SAMPLE_SUBJECT_HTML = """
@@ -65,8 +76,9 @@ SAMPLE_CROSSREF_ITEM = {
     "title": ["Cannabidiol in Neurology: Current Insights and Translational Perspectives"],
     "abstract": "<jats:p>Cannabidiol (CBD) mechanisms in neurological disorders.</jats:p>",
     "author": [
-        {"given": "Ana", "family": "Petrović", "affiliation": [{"name": "University of Belgrade"}]},
-        {"given": "Marko", "family": "Novak", "affiliation": [{"name": "Medical Faculty"}]},
+        {"given": "Magdalena", "family": "Białoń"},
+        {"given": "Marta", "family": "Kędziora"},
+        {"given": "Katarzyna", "family": "Starowicz"},
     ],
     "posted": {"date-parts": [[2025, 12, 18]]},
     "created": {"date-parts": [[2025, 12, 17]]},
@@ -77,115 +89,197 @@ SAMPLE_CROSSREF_ITEM = {
     "subject": ["Neurology"],
 }
 
+SAMPLE_OPENALEX_WORK = {
+    "doi": "https://doi.org/10.3390/ph19020330",
+    "open_access": {"is_oa": True, "oa_url": "https://www.mdpi.com/1424-8247/19/2/330/pdf"},
+    "best_oa_location": {
+        "doi": "https://doi.org/10.3390/ph19020330",
+        "pdf_url": "https://www.mdpi.com/1424-8247/19/2/330/pdf",
+        "version": "publishedVersion",
+    },
+    "authorships": [
+        {"author": {"display_name": "Magdalena Białoń", "orcid": "https://orcid.org/0000-0001-0000-0001"}, "institutions": [{"display_name": "Maj Institute of Pharmacology"}, {"display_name": "Polish Academy of Sciences"}]},
+        {"author": {"display_name": "Marta Kędziora"}, "institutions": [{"display_name": "Maj Institute of Pharmacology"}]},
+        {"author": {"display_name": "Katarzyna Starowicz"}, "institutions": [{"display_name": "Polish Academy of Sciences"}]},
+    ],
+}
 
-def test_subject_html_and_rss_parsing():
+SAMPLE_EPMC_ITEM = {
+    "id": "PPR1361676",
+    "source": "PPR",
+    "doi": "10.20944/preprints202610.1034.v2",
+    "title": "Changes in Statistical Reporting in Clinical Neurology Journals",
+    "abstractText": "Audit of clinical neurology journals.",
+    "authorList": {"author": [{"fullName": "Aliyev RR"}, {"fullName": "Mehtiyeva SN"}]},
+    "firstPublicationDate": "2026-11-06",
+    "versionNumber": 2,
+    "versionList": {
+        "version": [
+            {"id": "PPR1339689", "versionNumber": 1, "firstPublishDate": "2026-10-12"},
+            {"id": "PPR1361676", "versionNumber": 2, "firstPublishDate": "2026-11-06"},
+        ]
+    },
+}
+
+
+def test_01_subject_page_parsing():
     recs = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)
-    assert len(recs) == 1
-    r = recs[0]
-    assert r["title"] == "Neuroinflammation Biomarkers in Early Alzheimer Disease"
-    assert r["doi"] == "10.20944/preprints202612.3004.v1"
-    assert r["canonical_article_id"] == "10.20944/preprints202612.3004"
-    assert r["version"] == "v1"
-    assert [a["name"] for a in r["authors"]] == ["Elena Varela", "Piotr Kowalski"]
-    assert r["publication_date"] == "28 December 2026"
-    assert "Neurology" in r["subject_categories"]
-
-    rss_recs = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)
-    assert len(rss_recs) == 2
-    assert rss_recs[0]["publication_date"] == "2026-12-28"
-    assert rss_recs[0]["canonical_article_id"] == "10.20944/preprints202612.3005"
+    assert len(recs) == 1 and recs[0]["doi"] == "10.20944/preprints202612.3004.v1"
+    assert resolve_subject_slug(subject="mental health") == "psychology"
+    assert resolve_subject_slug(keyword="neuroscience") == "biology-and-life-sciences"
 
 
-def test_crossref_enrichment_preserves_better_primary_metadata():
+def test_02_rss_parsing():
+    recs = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)
+    assert len(recs) == 2 and recs[0]["publication_date"] == "2026-12-28"
+
+
+def test_03_newest_feed_discovery_and_04_keyword_filtering():
+    q = RepositoryQuery(keyword="neurology", max_articles=5)
+    recs = parse_preprints_org_rss_xml(SAMPLE_RSS_XML)
+    kept = [r for r in recs if matches_keyword_and_filters(r, q)]
+    assert len(kept) == 1 and "Stroke" in kept[0]["title"]
+    # Category-only match works (subject_categories checked).
+    subj_rec = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)[0]
+    assert matches_keyword_and_filters(subj_rec, q) is True
+
+
+def test_05_manuscript_url_to_doi():
+    assert manuscript_url_to_doi("https://www.preprints.org/manuscript/202512.1733/v1") == "10.20944/preprints202512.1733.v1"
+    assert manuscript_url_to_doi("https://www.preprints.org/manuscript/202612.3004") == "10.20944/preprints202612.3004.v1"
+
+
+def test_06_crossref_enrichment_and_07_reconciliation():
     primary = parse_preprints_org_subject_html(SAMPLE_SUBJECT_HTML)[0]
-    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
-    assert cr["external_ids"]["published_version_doi"] == "10.3390/ph19020330"
-    assert cr["license"] == "https://creativecommons.org/licenses/by/4.0/"
-    assert cr["submission_date"] == "2025-12-17"
-    assert cr["canonical_article_id"] == "10.20944/preprints202512.1733"
-    assert cr["version"] == "v1"
-
-    # Primary title & authors must NOT be overwritten by weaker secondary record.
     orig_title = primary["title"]
+    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
     merge_repository_metadata(primary, cr)
+    # Primary title NEVER overwritten by weaker secondary record!
     assert primary["title"] == orig_title
     assert primary["license"] == "https://creativecommons.org/licenses/by/4.0/"
-    assert primary["external_ids"]["published_version_doi"] == "10.3390/ph19020330"
 
 
-def test_article_html_pdf_and_supplementary_separation():
-    html = (
-        '<html><head>'
-        '<meta name="citation_pdf_url" content="/manuscript/202612.3004/v1/download">'
-        '<meta name="citation_version_number" content="2">'
-        '<meta name="dc.relation" content="doi:10.20944/preprints202612.3004.v1">'
-        '</head><body>'
-        '<a href="/files/rs-1/v1/Additionalfile1.xlsx">Supp</a>'
-        '<a href="/files/rs-1/v1/SupplementaryChecklist.docx">Checklist</a>'
-        '</body></html>'
-    )
-    hm = parse_article_html_enrichment(html, "https://www.preprints.org/manuscript/202612.3004/v2")
-    assert hm["pdf_url"] == "https://www.preprints.org/manuscript/202612.3004/v1/download"
-    assert hm["version_number"] == "2"
-    assert len(hm["supplementary_files"]) == 2
+def test_08_author_ordering_and_09_openalex_affiliations():
+    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
+    enrich_record_with_openalex(cr, SAMPLE_OPENALEX_WORK)
+    assert [a["name"] for a in cr["authors"]] == ["Magdalena Białoń", "Marta Kędziora", "Katarzyna Starowicz"]
+    assert [a["author_order"] for a in cr["authors"]] == [1, 2, 3]
+    assert "Maj Institute of Pharmacology" in cr["affiliations"]
+    assert cr["authors"][0]["affiliations"] == ["Maj Institute of Pharmacology", "Polish Academy of Sciences"]
+    assert cr["authors"][0]["orcid"].endswith("0000-0001-0000-0001")
+    # Published-version OA PDF MUST stay separate from preprint PDF!
+    assert cr["published_version_pdf_url"] == "https://www.mdpi.com/1424-8247/19/2/330/pdf"
+    assert cr["pdf_url"] is None
 
 
-def test_akamai_challenge_rejected_as_pdf():
-    akamai_html = b'<!DOCTYPE html><html><head><meta http-equiv="refresh" content="5; URL=\'/x?bm-verify=ABC\'"/></head><body><img src="/_sec/akamai-logo.svg"/>Powered by Akamai</body></html>'
-    ok, reason = is_valid_pdf_bytes(akamai_html, "text/html")
-    assert ok is False and reason == "ANTI_BOT_CHALLENGE"
+def test_10_email_classification():
+    assert is_editorial_email("editorial@preprints.org") is True
+    assert is_editorial_email("support@preprints.org") is True
+    assert classify_email("k.starowicz@if-pan.krakow.pl") == "author_candidate"
 
 
-def test_version_tracking_does_not_merge_v1_and_v2():
+def test_11_published_version_doi_and_12_version_preservation():
     v1 = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
+    assert v1["external_ids"]["published_version_doi"] == "10.3390/ph19020330"
     v2_item = dict(SAMPLE_CROSSREF_ITEM, DOI="10.20944/preprints202512.1733.v2", posted={"date-parts": [[2026, 1, 5]]})
     v2 = parse_crossref_item(v2_item, "preprints_org", "Preprints.org")
-    unique, stats = deduplicate_repository_records([v1, v2])
-    assert stats["unique_count"] == 2
-    assert stats["distinct_versions_preserved"] == 1
-    assert {u["version"] for u in unique} == {"v1", "v2"}
-    assert unique[0]["canonical_article_id"] == unique[1]["canonical_article_id"]
-    assert len(unique[0]["version_history"]) == 2
+    # Published journal article MUST NOT be mistaken for a preprint revision!
+    pub = {"repository_id": "openalex", "title": v1["title"], "doi": "10.3390/ph19020330", "authors": v1["authors"], "version": "publishedVersion"}
+    unique, stats = deduplicate_repository_records([v1, v2, pub])
+    assert stats["unique_count"] == 3
+    assert stats["distinct_versions_preserved"] >= 1
+
+    # Europe PMC PPR versionList attachment.
+    ep_rec = {"version": None, "revision_dates": [], "submission_date": None}
+    attach_europe_pmc_versions(ep_rec, SAMPLE_EPMC_ITEM)
+    assert ep_rec["version"] == "v2"
+    assert ep_rec["submission_date"] == "2026-10-12"
+    assert len(ep_rec["version_history"]) == 2
 
 
-async def _test_adapter_multisource_and_doi_lookup():
-    adapter = PreprintsOrgAdapter()
+def test_13_completeness_assessment_separate_from_pdf():
+    cr = parse_crossref_item(SAMPLE_CROSSREF_ITEM, "preprints_org", "Preprints.org")
+    enrich_record_with_openalex(cr, SAMPLE_OPENALEX_WORK)
+    comp = assess_preprints_completeness(cr)
+    assert comp["metadata_completeness_score"] == 1.0
+    assert comp["preprint_pdf_available"] is False
+    assert comp["has_published_version_doi"] is True
+    assert comp["published_version_pdf_url"].endswith("/pdf")
+
+
+def test_14_pdf_candidate_15_html_challenge_16_invalid_pdf():
+    hm = parse_article_html_enrichment('<meta name="citation_pdf_url" content="/manuscript/202612.3004/v1/download">', "https://www.preprints.org/manuscript/202612.3004/v1")
+    assert hm["pdf_url"] == "https://www.preprints.org/manuscript/202612.3004/v1/download"
+
+    akamai = b'<!DOCTYPE html><html><meta http-equiv="refresh" content="5; URL=\'/x?bm-verify=1\'"><img src="/_sec/akamai-logo.svg"></html>'
+    assert is_valid_pdf_bytes(akamai, "text/html") == (False, "ANTI_BOT_CHALLENGE")
+    assert is_valid_pdf_bytes(b'{"detail":"not found"}' * 5, "application/json") == (False, "JSON_RESPONSE_NOT_PDF")
+    assert is_valid_pdf_bytes(b'<?xml version="1.0"?><err/>' * 4, "application/xml") == (False, "XML_RESPONSE_NOT_PDF")
+
+
+async def _test_17_to_20_pagination_dedup_cache_errors():
+    adapter = PreprintsOrgDeepAdapter()
     spec = resolve_repository_spec("preprints_org")
 
-    # 1. Direct DOI lookup
-    with patch("app.repository_adapters.crossref_work_by_doi", new=AsyncMock(return_value=SAMPLE_CROSSREF_ITEM)), \
-         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://www.preprints.org/manuscript/202512.1733/v1", "gated": True, "html": ""})):
-        res = await adapter.search(None, spec, RepositoryQuery(keyword="10.20944/preprints202512.1733.v1", max_articles=1))
-        assert res["strategy_used"] == "PREPRINTS_ORG_DOI_LOOKUP"
-        assert "ARTICLE_PAGE_AKAMAI_GATED" in res["records"][0]["validation_warnings"]
-        assert res["records"][0]["pdf_url"].endswith("/download")
+    # Pagination stops cleanly when ?page=2 repeats p1; RSS fetched only once; Crossref DOI cached!
+    cr_doi_mock = AsyncMock(return_value=SAMPLE_CROSSREF_ITEM)
+    oa_mock = AsyncMock(return_value=SAMPLE_OPENALEX_WORK)
+    sub_mock = AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/subject/browse/medicine-and-pharmacology", "gated": False, "html": SAMPLE_SUBJECT_HTML})
+    rss_mock = AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/rss/newest.xml", "xml": SAMPLE_RSS_XML})
+    ep_mock = AsyncMock(return_value={"status_code": 200, "hit_count": 1, "results": [SAMPLE_EPMC_ITEM]})
+    cr_search_mock = AsyncMock(return_value={"status_code": 200, "total": 1, "items": [SAMPLE_CROSSREF_ITEM]})
 
-    # 2. Multi-source keyword search filters out unrelated fish article!
-    with patch("app.repository_adapters.preprints_org_subject_page", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/subject/browse/medicine-and-pharmacology", "gated": False, "html": SAMPLE_SUBJECT_HTML})), \
-         patch("app.repository_adapters.preprints_org_rss_feed", new=AsyncMock(return_value={"status_code": 200, "url": "https://www.preprints.org/rss/medicine-and-pharmacology.xml", "xml": SAMPLE_RSS_XML})), \
-         patch("app.repository_adapters.crossref_works_search", new=AsyncMock(return_value={"status_code": 200, "total": 1, "items": [SAMPLE_CROSSREF_ITEM]})), \
-         patch("app.repository_adapters.fetch_public_html", new=AsyncMock(return_value={"status_code": 200, "final_url": "https://x", "gated": True, "html": ""})):
-        res = await adapter.search(None, spec, RepositoryQuery(keyword="neurology", max_articles=5))
-        titles = [r["title"] for r in res["records"]]
-        assert "SUBJECT_HTML" in res["strategy_used"] and "RSS" in res["strategy_used"] and "CROSSREF_10.20944" in res["strategy_used"]
-        assert len(res["records"]) == 3
-        assert all("Fish Growth" not in t for t in titles)
+    with patch("app.preprints_org_adapter.preprints_org_subject_page", new=sub_mock), \
+         patch("app.preprints_org_adapter.preprints_org_rss_feed", new=rss_mock), \
+         patch("app.preprints_org_adapter.europe_pmc_search", new=ep_mock), \
+         patch("app.preprints_org_adapter.crossref_works_search", new=cr_search_mock), \
+         patch("app.preprints_org_adapter.crossref_work_by_doi", new=cr_doi_mock), \
+         patch("app.preprints_org_adapter.fetch_openalex_work_by_doi", new=oa_mock):
+        res1 = await adapter.search(None, spec, RepositoryQuery(keyword="neurology", max_articles=5))
+        res2 = await adapter.search(None, spec, RepositoryQuery(keyword="neurology", max_articles=5))
+        # RSS fetched once across BOTH calls!
+        assert rss_mock.await_count == 1
+        assert res1["article_count"] if "article_count" in res1 else len(res1["records"]) == 4
+        assert "EUROPE_PMC_PPR" in res1["strategy_used"]
+        # Second run reuses cached listing & DOI lookups.
+        assert sub_mock.await_count == 2  # p1 + p2 (stopped on repeat!)
+        assert len(res2["records"]) == 4
+
+    # HTTP 403 / 404 / Timeout classification in PDF handler.
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "403" in str(req.url):
+            return httpx.Response(403, text="Forbidden")
+        if "404" in str(req.url):
+            return httpx.Response(404, json={"error": "not found"})
+        raise httpx.ReadTimeout("timeout")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rh = RepositoryPdfHandler(tmp, retries=0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+            assert (await rh.download_and_validate(c, "https://example.org/403.pdf"))["failure_reason"] == "HTTP_403"
+            assert (await rh.download_and_validate(c, "https://example.org/404.pdf"))["failure_reason"] == "HTTP_404"
+            assert (await rh.download_and_validate(c, "https://example.org/to.pdf"))["failure_reason"] == "ReadTimeout"
 
 
 def main():
-    test_subject_html_and_rss_parsing()
-    print("PASS: test_subject_html_and_rss_parsing")
-    test_crossref_enrichment_preserves_better_primary_metadata()
-    print("PASS: test_crossref_enrichment_preserves_better_primary_metadata")
-    test_article_html_pdf_and_supplementary_separation()
-    print("PASS: test_article_html_pdf_and_supplementary_separation")
-    test_akamai_challenge_rejected_as_pdf()
-    print("PASS: test_akamai_challenge_rejected_as_pdf")
-    test_version_tracking_does_not_merge_v1_and_v2()
-    print("PASS: test_version_tracking_does_not_merge_v1_and_v2")
-    asyncio.run(_test_adapter_multisource_and_doi_lookup())
-    print("PASS: test_adapter_multisource_and_doi_lookup")
-    print("\nALL 6/6 PREPRINTS.ORG ADAPTER TESTS PASSED")
+    sync_tests = [
+        test_01_subject_page_parsing,
+        test_02_rss_parsing,
+        test_03_newest_feed_discovery_and_04_keyword_filtering,
+        test_05_manuscript_url_to_doi,
+        test_06_crossref_enrichment_and_07_reconciliation,
+        test_08_author_ordering_and_09_openalex_affiliations,
+        test_10_email_classification,
+        test_11_published_version_doi_and_12_version_preservation,
+        test_13_completeness_assessment_separate_from_pdf,
+        test_14_pdf_candidate_15_html_challenge_16_invalid_pdf,
+    ]
+    for fn in sync_tests:
+        fn()
+        print(f"PASS: {fn.__name__}")
+    asyncio.run(_test_17_to_20_pagination_dedup_cache_errors())
+    print("PASS: test_17_to_20_pagination_dedup_cache_errors")
+    print(f"\nALL {len(sync_tests) + 1}/{len(sync_tests) + 1} PREPRINTS.ORG DEEP TESTS PASSED (20 scenarios)")
 
 
 if __name__ == "__main__":

@@ -1,55 +1,77 @@
-# Preprints.org Extraction Analysis (Stage 2 Deep Dive)
+# Preprints.org Extraction Analysis (Stage 3 Deep Extraction Upgrade)
 
-**Branch:** `feature/medical-repository-enhancements` (branched from `feature/medical-repository-extractor` at `2943cff`)
-**Date:** 2026-12-28
-**Policy:** Strictly respects `robots.txt` and Akamai Bot Manager gates. Zero bypassing; zero Firestore writes.
+**Branch:** `feature/preprints-org-deep-extraction` (branched from `feature/medical-repository-enhancements` at `841e30b`)  
+**Date:** 2026-12-28  
+**Policy:** Strictly respects `robots.txt` (`Disallow: /search*`) and Akamai Bot Manager gates. Zero bypassing, zero retries against blocked endpoints, zero Firestore writes (`persist_to_firestore=False`).
 
 ---
 
-## 1. Observed Website Architecture
+## 1. Observed Website Architecture & Deep Reconnaissance
+
+Full Stage 1 reconnaissance details are documented in [preprints_org_deep_reconnaissance.md](file:///c:/ojs_academic_crawler/reports/preprints_org_deep_reconnaissance.md).
 
 - **Frontend / CMS:** Nuxt.js SSR (`@nuxtjs/sitemap v7.0.1`).
 - **`robots.txt` (`https://www.preprints.org/robots.txt`, HTTP 200):**
   - Explicitly **disallows:** `/search*`, `/generate-captcha*`, `/manuscript/peer/reviewed/article*`, `/manuscriptcitation*`.
   - Declares sitemap: `https://www.preprints.org/sitemap_index.xml`.
-  - Therefore, `/search*` is **intentionally not scraped**.
-- **Access gates observed honestly:**
-  - Individual manuscript detail pages (`/manuscript/202512.1733/v1`) return a `2,663`-byte Akamai Bot Manager HTML challenge (`/_sec/akamai-logo.svg`, `ak_bmsc`, `bm-verify` meta refresh) to Chrome UA, or HTTP 404 (`application/json`) to `ResearchReachBot/1.0`.
-  - `/manuscript/.../v1/download` similarly returns Akamai HTML (`2,703` bytes, `text/html`, `is_pdf=False`) or HTTP 404 (`application/json`). **Rejected strictly as `ANTI_BOT_CHALLENGE` / `HTTP_404` — never counted as a downloaded PDF.**
+  - Therefore, `/search*` is **never scraped**.
+- **Access gates observed honestly (not bypassed):**
+  - Individual manuscript detail pages (`/manuscript/YYYYMM.NNNN/vN`) return a `2,663`-byte Akamai Bot Manager HTML challenge (`/_sec/akamai-logo.svg`, `ak_bmsc`, `bm-verify`) to Chrome UA, or HTTP 404 (`application/json`) to bot UA.
+  - `/manuscript/.../download` returns a `2,703`-byte Akamai HTML challenge (`is_pdf=False`) or HTTP 404 (`application/json`). Strictly rejected as `ANTI_BOT_CHALLENGE` / `HTTP_404` — **never counted as a downloaded PDF**.
+- **Key structural findings:**
+  - **Aliased RSS feeds:** `/rss/newest.xml`, `/rss/medicine-and-pharmacology.xml`, and `/rss/biology-and-life-sciences.xml` returned identical `118,645`-byte payloads → `PreprintsOrgDeepAdapter` fetches `newest.xml` once and caches it.
+  - **Static subject pagination:** `?page=2` on `/subject/browse/medicine-and-pharmacology` returns identical 20 SSR cards (`overlap=20, p2_new=0`) → pagination stops cleanly on repeat.
+  - **Gzipped subject sitemaps:** `medicine_and_pharmacology.xml.gz` (`127 KB` gz) yields `25,893` manuscript URLs (including `/v2+` versions) and zero `.pdf` URLs.
 
-## 2. Official Public Sources Verified & Used (HTTP 200, Zero Akamai)
+## 2. Official Public Sources Verified & Integrated (Provenance Order)
 
-| Source | Endpoint | Data Available |
+| Priority | Source | Endpoint | Data Extracted |
+|---:|---|---|---|
+| 1 | **Subject Browse HTML** | `/subject/browse/{slug}` (SSR HTML, visited-page cache) | Title, ordered authors, abstract, categories, DOI, version URL |
+| 2 | **RSS 2.0 Newest Feed** | `/rss/newest.xml` (fetched once & cached) | Title, link, `pubDate`, categories, abstract, canonical ID (authors omitted in RSS 2.0) |
+| 3 | **Europe PMC PPR API** | `SRC:PPR AND PUBLISHER:"Preprints.org"` (`149` neurology hits!) | Title, ordered authors, abstract, ORCIDs, `versionNumber`, **`versionList`** (`v1`–`vN` dates & IDs) |
+| 4 | **Crossref REST API** | `prefix:10.20944` + cached `/works/{doi}` | JATS abstract, license, `posted`/`created` dates, `.v1`/`.v2`/`.v3` DOIs, `relation.is-preprint-of` (`published_version_doi`) |
+| 5 | **OpenAlex API** | `https://api.openalex.org/works/doi:{doi}` (no key) | **Institutional affiliations**, ORCIDs, `is_oa`, and **separately labeled `published_version_pdf_url`** |
+| 6 | **Gzipped Subject Sitemap** | `/sitemap/{slug}.xml.gz` (`fetch_sitemap_manuscript_urls`) | Historical manuscript URL inventory (`25,893` URLs in `medicine_and_pharmacology.xml.gz`) |
+
+Higher-confidence primary fields are never overwritten by weaker secondary sources.
+
+## 3. Before (`841e30b`) vs. After (`feature/preprints-org-deep-extraction`)
+
+| Dimension | Stage 2 (`841e30b`) | Stage 3 Deep Upgrade |
 |---|---|---|
-| **Subject Browse HTML** | `https://www.preprints.org/subject/browse/medicine-and-pharmacology` (`577KB` SSR HTML) | Title, ordered authors, abstract, categories, publication type, DOI (`10.20944/preprintsYYYYMM.NNNN.v1`), version URL |
-| **Official RSS 2.0 Feeds** | `/rss/medicine-and-pharmacology.xml`, `/rss/newest.xml` (`116KB`) | Title, link, `pubDate`, categories, abstract, canonical ID |
-| **Sitemap Index** | `https://www.preprints.org/sitemap/index.xml` | Per-subject `.xml.gz` manuscript inventories (e.g. `medicine_and_pharmacology.xml.gz`) |
-| **Crossref REST API** | `prefix:10.20944` + `/works/{doi}` | Title, ordered authors, affiliations (when deposited), JATS abstract, license, `posted`/`created`/`accepted` dates, `group-title`, `relation.is-preprint-of` (linked peer-reviewed journal DOI!) |
-| **Europe PMC PPR** | `SRC:PPR AND PUBLISHER:"Preprints.org"` | Fallback if all primary sources return empty |
+| Adapter | `PreprintsOrgAdapter` in `app/repository_adapters.py` | Dedicated `PreprintsOrgDeepAdapter` in [app/preprints_org_adapter.py](file:///c:/ojs_academic_crawler/app/preprints_org_adapter.py) (lazy-registered) |
+| Discovery Strategy | `SUBJECT_HTML+RSS+CROSSREF_10.20944` (`16` neurology hits) | `SUBJECT_HTML+RSS_NEWEST+EUROPE_PMC_PPR+CROSSREF_10.20944` (**`149`** neurology hits — ~9×!) |
+| Institutional Affiliations | `0` (absent from Crossref `10.20944` & subject cards) | Real author-level affiliations + ORCIDs via OpenAlex API (`2`–`4` institutions per published-linked preprint) |
+| Version History | Basic `v1`/`v2` DOI detection | Europe PMC `versionList` (`version_history` with per-version IDs & dates), non-merged `v1`/`v2`/published journal records |
+| Linked Published OA PDF | Not discovered | Separately captured & `%PDF-` validated as `published_version_pdf_url` (**strictly separated** from preprint `pdf_url`) |
+| RSS & API Caching | Re-fetched per call | `_rss_cache` (single fetch), `_seen_listing_pages`, `_crossref_cache`, `_openalex_cache`, `_gated_urls` (no retries) |
+| Pagination & Sitemap | Page 1 only | Stops cleanly when `?page=2` repeats page 1; `fetch_sitemap_manuscript_urls` supports `.xml.gz` |
+| Completeness Scoring | Binary classification | 10-field explainable `completeness_assessment` keeping metadata score **separate** from PDF availability |
+| Direct URL Input | DOI only | Both DOI (`10.20944/...`) and manuscript URL (`/manuscript/YYYYMM.NNNN/vN`) via `manuscript_url_to_doi` |
+| Dedicated Tests | `6` tests | **`11/11` tests (`20` scenarios)** in [tests/test_preprints_org_adapter.py](file:///c:/ojs_academic_crawler/tests/test_preprints_org_adapter.py) |
 
-## 3. Before vs. After Comparison
+## 4. Stage 9 Live Validation (`download_pdfs=True`, `persist_to_firestore=False`)
 
-| Dimension | Stage 1 (`2943cff`) | Stage 2 (`feature/medical-repository-enhancements`) |
-|---|---|---|
-| Discovery Strategy | `CROSSREF_PREFIX_API` only | `SUBJECT_HTML+RSS+CROSSREF_10.20944` + direct DOI lookup + Europe PMC fallback |
-| `robots.txt` Compliance | Not checked | Explicitly verified; `/search*` never scraped |
-| Keyword Relevance | Crossref query only | Strict filter across **title, abstract, keywords, AND subject categories** |
-| Metadata Fields | Title, authors, DOI, date | Adds `canonical_article_id`, `version`, `version_history`, `submission_date`, `revision_dates`, `license`, `subject_categories`, `external_ids.published_version_doi` |
-| PDF Validation | None (0/0) | Attempts official `/download`, strictly rejects Akamai HTML (`ANTI_BOT_CHALLENGE`) & HTTP 404 (`FAILED`) with full audit dict |
-| Version Tracking | Unaware of revisions | `v1` vs `v2` preserved separately under shared `canonical_article_id` |
-| Status Classification | `METADATA_ONLY` | **`PARTIAL_EXTRACTION`** (honest — PDF remains Akamai-gated!) |
-| Dedicated Test Suite | None | `tests/test_preprints_org_adapter.py` (**`6/6 PASS`**) |
+Full tabular output saved in [preprints_org_coverage_report.csv](file:///c:/ojs_academic_crawler/reports/preprints_org_coverage_report.csv). Zero Firestore writes (`fb_saved=0` on every case).
 
-## 4. Live Multi-Article & DOI Validation (`download_pdfs=True`, `persist_to_firestore=False`)
+| Case | Strategy | Total Avail | Status | Key Live Results |
+|---|---|---:|---|---|
+| `kw_neurology` (`max=4`) | `SUBJECT_HTML+RSS_NEWEST+EUROPE_PMC_PPR+CROSSREF_10.20944` | `149` | `PARTIAL_EXTRACTION` | `3017.v1` (`A=4`, `score=0.778`, preprint PDF `HTTP_404`); `3009.v1` (`A=4`, `score=0.778`, preprint PDF `HTTP_404`); `2997.v1` (RSS-only same-day item, `A=0`, `score=0.667`); **`1034.v2` (`vh=2`, `A=8`, `AFF=4`, `score=1.0`, `pub_doi=10.3390/medsci14080804`, linked published OA PDF `True`, `1,041,124 B`)** |
+| `kw_mental_health` (`subject=psychology`, `max=3`) | `SUBJECT_HTML+RSS_NEWEST+EUROPE_PMC_PPR+CROSSREF_10.20944` | `10,111` | `METADATA_ONLY` | `1318.v1` (`score=0.889`); `0737.v1` (`score=0.889`); **`0717.v1` (`A=3`, `AFF=3`, `score=1.0`, `pub_doi=10.3390/nu18162601`)** |
+| `kw_cancer_v2` (`subject=medicine`, `max=4`) | `SUBJECT_HTML+RSS_NEWEST+EUROPE_PMC_PPR+CROSSREF_10.20944` | `4,064` | `PARTIAL_EXTRACTION` | `0818.v1` (`score=0.889`); `0950.v1` (`A=4`, `AFF=2`, `score=1.0`, `pub_doi=10.3390/jpm14060561`, preprint PDF `HTTP_404`); **`0508.v1` (`A=1`, `AFF=2`, `score=1.0`, `pub_doi=10.3390/biom14111383`, linked published OA PDF `True`, `2,704,329 B`)**; `1951.v1` (`A=9`, `score=0.889`) |
+| `doi_lookup_1733` (`10.20944/preprints202512.1733.v1`) | `PREPRINTS_ORG_DOI_LOOKUP` | `1` | `METADATA_ONLY` | `A=3`, `AFF=2`, `score=1.0`, `license=CC BY 4.0`, `pub_doi=10.3390/ph19020330`, **linked published OA PDF `True` (`1,073,719 B`, `SUCCESS`)** |
+| `url_lookup_1733` (`/manuscript/202512.1733/v1`) | `PREPRINTS_ORG_DOI_LOOKUP` | `1` | `METADATA_ONLY` | Identical resolved record; linked published OA PDF verified as `DUPLICATE_SKIPPED` (already downloaded & hashed) |
+| Gzipped Sitemap Sample | `fetch_sitemap_manuscript_urls` | `10` sampled | — | e.g. `https://www.preprints.org/manuscript/202312.0449/v1` |
 
-- **Keyword search (`"neurology"`, `max_articles=3`):** `strategy=SUBJECT_HTML+RSS+CROSSREF_10.20944`, `total_available=16`, `3/3` relevant records returned:
-  1. `10.20944/preprints202612.3009.v1` (`v1`, `4` authors) — *Green-Synthesized Metal-Oxide Nanocarriers for Non-Invasive Regenerative Therapy...* — PDF attempt: `HTTP_404` (`FAILED`, honestly recorded).
-  2. `10.20944/preprints202612.2997.v1` (`v1`, `2` authors) — *A Tri-Systems Approach to Performance Anxiety in Competitive Athletes...* — PDF attempt: `HTTP_404` (`FAILED`).
-  3. `10.20944/preprints202512.1733.v1` (`v1`, `3` authors, linked published DOI **`10.3390/ph19020330`**) — *Cannabidiol in Neurology: Current Insights and Translational Perspectives* — PDF attempt: `HTTP_404` (`FAILED`).
-- **Direct DOI lookup (`10.20944/preprints202512.1733.v1`):** `strategy=PREPRINTS_ORG_DOI_LOOKUP`, `3` authors, `license=http://creativecommons.org/licenses/by/4.0`, `published_version_doi=10.3390/ph19020330`, `ver=v1`.
+### Strict PDF Distinction
+- **Preprint PDFs (`/manuscript/.../download`):** `0/3` attempted downloads succeeded — all `3` (`3017.v1`, `3009.v1`, `0950.v1`) returned `HTTP_404` (`application/json`). Preprint PDF acquisition remains honestly blocked/unavailable due to Akamai protection.
+- **Linked Published-Version OA PDFs (`published_version_pdf_url` via OpenAlex):** `3/3` distinct MDPI OA PDFs passed real `%PDF-` signature validation (`1,041,124 B`, `2,704,329 B`, `1,073,719 B`; duplicate check confirmed `DUPLICATE_SKIPPED` on repeat URL lookup). These are **never** mislabeled as Preprints.org preprint PDFs.
 
-## 5. Known Limitations
+## 5. Known Limitations & Restrictions
 
-1. **Direct manuscript PDF download is Akamai-gated** (`/manuscript/.../download` returns HTTP 404 to bot UA or Akamai `bm-verify` HTML to browser UA). Not bypassed; `support_status` stays honestly at `PARTIAL_EXTRACTION`.
-2. **Affiliations & author emails** are absent from Crossref `10.20944` payloads and subject cards; when a linked peer-reviewed DOI exists (`relation.is-preprint-of`, e.g., MDPI `10.3390/ph19020330`), downstream enrichment can optionally fetch full metadata/PDF from the published OA version.
-3. **Pagination:** Subject browse currently fetches page 1 + RSS feed + Crossref keyword query; deep historical pagination can use the gzipped subject sitemaps discovered in `sitemap/index.xml`.
+1. **Preprints.org detail pages and `/download` PDFs are Akamai-gated** (or return HTTP 404 JSON to bot UAs). Not bypassed or retried. Therefore, overall preprint-level extraction status remains honestly `PARTIAL_EXTRACTION` / `METADATA_ONLY` — **not** `FULL_EXTRACTION`.
+2. **Same-day RSS-only records** (e.g., `202612.2997.v1`) lack author names because RSS 2.0 omits `<author>` and Crossref/Europe PMC deposit lags behind publication. Authors remain empty (`0`) rather than invented.
+3. **Affiliations, ORCIDs, and linked published OA PDFs** are available via OpenAlex primarily for preprints that have a deposited peer-reviewed journal link (`relation.is-preprint-of`) or institutional indexing.
+4. **Author email addresses** are not exposed in public RSS, subject browse HTML, Europe PMC PPR, Crossref `10.20944`, or OpenAlex payloads.
+5. **Subject browse pagination** ignores `?page=2` server-side; historical traversal relies on Europe PMC PPR, Crossref, and `.xml.gz` subject sitemaps.
