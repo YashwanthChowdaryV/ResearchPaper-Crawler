@@ -271,7 +271,7 @@ def parse_crossref_item(
     set_field(rec, "article_url", item.get("URL") or (f"https://doi.org/{doi}" if doi else None), "CROSSREF_API", 0.95)
 
     for dk in ("published-online", "published-print", "posted", "issued", "created"):
-        dp = ((item.get(dk) or {}).get("date-parts") or [[]])[0]
+        dp = [x for x in (((item.get(dk) or {}).get("date-parts") or [[]])[0]) if x is not None]
         if dp:
             date_str = "-".join(f"{int(x):02d}" if i > 0 else f"{int(x):04d}" for i, x in enumerate(dp[:3]))
             set_field(rec, "publication_date", date_str, "CROSSREF_API", 0.92)
@@ -279,7 +279,7 @@ def parse_crossref_item(
 
     # Submission / revision dates, license, version & canonical article identity.
     for sub_k in ("accepted", "submitted", "created"):
-        dp = ((item.get(sub_k) or {}).get("date-parts") or [[]])[0]
+        dp = [x for x in (((item.get(sub_k) or {}).get("date-parts") or [[]])[0]) if x is not None]
         if dp:
             d_str = "-".join(f"{int(x):02d}" if i > 0 else f"{int(x):04d}" for i, x in enumerate(dp[:3]))
             if sub_k == "created" and not rec.get("submission_date"):

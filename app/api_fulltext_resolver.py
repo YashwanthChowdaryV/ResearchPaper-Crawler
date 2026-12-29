@@ -22,6 +22,8 @@ from app.author_email_extractor import (
     build_author_email_records,
     extract_email_evidence_from_text,
     is_editorial_email,
+    is_suspicious_email,
+    is_valid_email_syntax,
 )
 from app.metadata_extractor import extract_pdf_metadata
 from app.ocr_extractor import is_text_usable, ocr_page
@@ -176,11 +178,15 @@ def enrich_from_local_pdf(
                 if ocr_texts:
                     joined = "\n\n".join(ocr_texts)
                     ev = extract_email_evidence_from_text(joined, source="rapidocr", page_number=ocr_pages_done[0])
-                    if ev:
+                    clean_ev = [
+                        e for e in ev
+                        if is_valid_email_syntax(e.get("email") or "") and not is_suspicious_email(e.get("email") or "")
+                    ]
+                    if clean_ev:
                         apply_email_evidence(
                             record,
-                            email_values=[e["email"] for e in ev],
-                            email_evidence=ev,
+                            email_values=[e["email"] for e in clean_ev],
+                            email_evidence=clean_ev,
                             source="RAPIDOCR",
                         )
                     record["ocr_pages"] = ocr_pages_done
@@ -188,7 +194,10 @@ def enrich_from_local_pdf(
         except Exception as exc:
             record.setdefault("metadata_provenance", {})["ocr_warning"] = f"{type(exc).__name__}: {str(exc)[:140]}"
 
-    record["extraction_status"] = "FULL_PDF_OCR" if ocr_pages_done else "FULL_PDF"
+    if record.get("extraction_status") != "FULL_JATS_XML":
+        record["extraction_status"] = "FULL_PDF_OCR" if ocr_pages_done else "FULL_PDF"
+    elif ocr_pages_done:
+        record["extraction_status"] = "FULL_JATS_AND_OCR"
     return {"ocr_pages": ocr_pages_done, "pdf_emails_found": len(pm.get("emails") or [])}
 
 
@@ -227,9 +236,9 @@ class ApiFullTextResolver:
                 except Exception:
                     pass
 
-        # 2. If still missing emails or PDF link, inspect public HTML landing page gently.
+        # 2. If still missing emails or PDF link (and JATS XML didn't already give emails), check public HTML.
         art_url = record.get("fulltext_url") or record.get("article_url")
-        if art_url and (not record.get("emails") or not record.get("pdf_url")) and not record.get("extraction_status") == "FULL_JATS_XML":
+        if art_url and not (xml_ok and record.get("emails")) and (not record.get("emails") or not record.get("pdf_url")):
             try:
                 r = await client.get(art_url, timeout=15.0)
                 if r.status_code == 200 and "text/html" in (r.headers.get("content-type") or "").lower():
@@ -238,7 +247,9 @@ class ApiFullTextResolver:
                 pass
 
         # 3. Permitted direct OA PDF + text layout + selective OCR fallback.
-        if download_pdfs and record.get("pdf_url"):
+        #    Skip redundant PDF download when JATS XML already supplied verified emails & title/authors.
+        need_pdf = not (xml_ok and record.get("title") and record.get("authors") and record.get("emails"))
+        if download_pdfs and need_pdf and record.get("pdf_url"):
             info = await self.pdf_handler.download_and_validate(client, record["pdf_url"], extract_text_meta=False)
             if info.get("pdf_signature_valid") and info.get("local_path"):
                 enrich_from_local_pdf(record, info["local_path"], pdf_url=record["pdf_url"], enable_ocr=enable_ocr)

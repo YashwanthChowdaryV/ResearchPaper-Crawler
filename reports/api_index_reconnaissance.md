@@ -62,7 +62,50 @@
 
 ---
 
-## Implementation Plan (11 Reusable Adapters → 19 Verified Sites)
+## Implementation Plan (12 Reusable Adapters → 19 Verified Sites)
 
 Only verified unauthenticated keyword-search APIs are implemented:
 - `PubMedEutilsAdapter` (#1), `PMCEutilsAdapter` (#2), `EuropePMCIndexAdapter` (#3), `CrossrefIndexAdapter` (#4), `OpenAIREv2Adapter` (#6), `OpenAlexIndexAdapter` (#7), `ArXivAtomAdapter` (#8), `ZenodoIndexAdapter` (#11), `FigshareIndexAdapter` (#12), `DSpace7Adapter` (#15, #19, #20, #21, #22, #23, #24, #27), `NVABoraAdapter` (#26), `HALIndexAdapter` (#30).
+
+---
+
+## Deep Multi-Keyword Validation Results (2026-12-29 Upgrade Pass)
+
+All 19 verified sources were re-tested live against **2 medical keywords each** (`brain tumor`, `diabetes`, `mental health`, `cardiovascular disease`, `cancer`; `max_results=3`, `persist_to_firestore=False`).
+
+- **17 / 19** returned `OK` on **both** keywords on the initial pass; **2 / 19** (`crossref` `cardiovascular disease`, `arxiv` `brain tumor`) had 1 failure each — **both diagnosed and fixed/re-verified `OK`**, bringing **all 19 / 19 sources to `OK` on both keywords**.
+- **108** live records collected across the initial 38 searches → **107** unique after cross-source deduplication (`1` live duplicate merged).
+- **Exact CSV compatibility:** verified against `export_clean_csv.CSV_COLUMNS` (exact 11 columns, no extra columns, UTF-8 BOM).
+
+| Source | Adapter | Keywords Tested | Status | Avg Time | Titles / Authors | PDF URLs | Emails Matched / Found | Classification |
+|---|---|---|---|---:|---:|---:|---:|---|
+| `pubmed` | `pubmed_eutils` | `brain tumor`, `cardiovascular disease` | `OK` / `OK` | `29.8s` | `6/6` / `6/6` | `4/6` | **`6/6`** | **Fully working** |
+| `pmc` | `pmc_eutils` | `brain tumor`, `diabetes` | `OK` / `OK` | `39.6s` | `6/6` / `6/6` | `6/6` | **`10/15`** | **Fully working** *(overlaps Engine 4)* |
+| `europepmc` | `europepmc` | `brain tumor`, `mental health` | `OK` / `OK` | `11.9s` | `6/6` / `6/6` | `1/6` | **`1/2`** *(+`5/5` OA CLI)* | **Fully working** |
+| `crossref` | `crossref` | `cardiovascular disease`, `cancer` | `OK` *(fixed)* / `OK` | `5.2s` | `6/6` / `3/6` | `2/6` | `0/0` | **Metadata-only** *(books/chapters lack authors/emails)* |
+| `openaire` | `openaire_v2` | `brain tumor`, `diabetes` | `OK` / `OK` | `1.3s` | `6/6` / `5/6` | `0/6` | `0/0` | **Metadata-only / Partial** |
+| `openalex` | `openalex` | `diabetes`, `cancer` | `OK` / `OK` | `1.8s` | `6/6` / `6/6` | `4/6` | `0/0` | **Working with limitations** *(anonymous `$0.10/day` budget)* |
+| `arxiv` | `arxiv_atom` | `brain tumor`, `cancer` | `OK` *(retry)* / `OK` | `13.7s` | `6/6` / `6/6` | `6/6` | `0/0` | **Working with limitations** *(shared rate-limit / `ReadTimeout` spikes)* |
+| `zenodo` | `zenodo` | `brain tumor`, `mental health` | `OK` / `OK` | `4.6s` | `6/6` / `6/6` | `2/6` | `0/0` | **Working with limitations** *(PDFs optional per record)* |
+| `figshare` | `figshare` | `cancer`, `diabetes` | `OK` / `OK` | `3.7s` | `6/6` / `6/6` | `3/6` | `0/0` | **Working with limitations** *(datasets/posters often omit emails)* |
+| `unil_iris` | `dspace7` | `brain tumor`, `cancer` | `OK` / `OK` | `4.3s` | `6/6` / `6/6` | `2/6` | `0/0` | **Working (DSpace 7+)** |
+| `helsinki_helda` | `dspace7` | `brain tumor`, `diabetes` | `OK` / `OK` | `12.2s` | `6/6` / `6/6` | **`6/6`** | **`3/3`** *(PDF)* | **Fully working** |
+| `gothenburg_gupea` | `dspace7` | `mental health`, `cardiovascular disease` | `OK` / `OK` | `6.7s` | `6/6` / `6/6` | **`6/6`** | `0/0` | **Working (DSpace 7+)** |
+| `uct_openuct` | `dspace7` | `diabetes`, `cancer` | `OK` / `OK` | `6.8s` | `6/6` / `6/6` | **`6/6`** | `0/0` | **Working (DSpace 7+)** |
+| `melbourne_minerva` | `dspace7` | `brain tumor`, `mental health` | `OK` / `OK` | `6.5s` | `6/6` / `6/6` | **`6/6`** | `0/0` | **Working (DSpace 7+)** |
+| `auckland_researchspace` | `dspace7` | `cardiovascular disease`, `diabetes` | `OK` / `OK` | `6.9s` | `6/6` / `6/6` | `2/6` | `0/0` | **Working (DSpace 7+)** |
+| `toronto_tspace` | `dspace7` | `brain tumor`, `cancer` | `OK` / `OK` | `7.0s` | `6/6` / `6/6` | `3/6` | `0/0` | **Working (DSpace 7+)** |
+| `rice_repository` | `dspace7` | `cancer`, `brain tumor` | `OK` / `OK` | `5.9s` | `6/6` / `6/6` | **`6/6`** | `0/0` | **Working (DSpace 7+)** |
+| `bergen_nva` | `nva_bora` | `brain tumor`, `mental health` | `OK` / `OK` | `1.2s` | `6/6` / `6/6` | `0/6` | `0/0` | **Metadata-only** *(migrated from BORA OAI-PMH)* |
+| `hal` | `hal` | `brain tumor`, `cardiovascular disease` | `OK` / `OK` | `3.5s` | `6/6` / `6/6` | `0/6` | `0/0` | **Working (PDFs present on `submitType_s:file` items)** |
+
+### Bugs Discovered & Fixed in This Upgrade Pass
+
+1. **Real Crossref crash (`TypeError: int() ... NoneType`):** Live record `10.62830/mmj1-4-9` contained `issued: {"date-parts": [[None]]}`. Fixed in [repository_parser.py](file:///c:/ojs_academic_crawler/app/repository_parser.py) by filtering `None` inside `date-parts`.
+2. **Malformed HTTP 200 JSON resilience:** Added `_safe_json()` across all 10 JSON adapters in [api_index_adapters.py](file:///c:/ojs_academic_crawler/app/api_index_adapters.py), returning structured `status_code=502, partial_error="MALFORMED_JSON"` instead of crashing.
+3. **PMCID order misalignment risk:** Updated `PMCEutilsAdapter` to read `<article-id pub-id-type="pmcid">` directly from each JATS `<article>` rather than assuming `idlist` order.
+4. **Capped `Retry-After` (incl. HTTP-date):** Prevents long stalls (e.g., `85.88s` on arXiv `429`) by capping backoff cleanly at `12s`.
+5. **DSpace 7 bitstream & author hardening:** Matches PDFs by both `.pdf` filename AND `mimeType == "application/pdf"`, skips `LICENSE`/`THUMBNAIL` bundles, and falls back to `dc.contributor` when `dc.contributor.author`/`dc.creator` are absent.
+6. **Safer deduplication & merging ([api_metadata_normalizer.py](file:///c:/ojs_academic_crawler/app/api_metadata_normalizer.py)):** Replaced blind author `zip()` with strict unique `(surname, first_initial)` matching; recomputes `unassigned_emails` after merging; blocks merging records carrying **different non-empty DOIs**; removes duplicate author rows per article.
+7. **Full-text & OCR hardening ([api_fulltext_resolver.py](file:///c:/ojs_academic_crawler/app/api_fulltext_resolver.py)):** Strictly validates OCR emails via `is_valid_email_syntax` + `not is_suspicious_email`; preserves `FULL_JATS_XML` status; skips redundant PDF downloads when JATS XML already yields titles, authors, and emails; retains `NCBI EFetch db=pmc` fallback.
+8. **Honest partial-page status ([api_index_discovery.py](file:///c:/ojs_academic_crawler/app/api_index_discovery.py)):** Surfaces `PARTIAL` when page 1 succeeds and a later page/JSON call fails.

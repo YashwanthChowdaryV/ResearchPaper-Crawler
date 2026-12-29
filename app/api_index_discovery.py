@@ -57,8 +57,14 @@ async def discover_via_api(
     try:
         res = await adapter.search(client, spec, kw, max_results=max(1, int(max_results)))
         status_code = res.get("status_code", 200)
+        partial_err = res.get("partial_error")
         recs = list(res.get("records") or [])
-        status = "OK" if recs else (f"HTTP_{status_code}" if status_code and status_code != 200 else "NO_RESULTS")
+        if recs and (partial_err or (status_code and status_code != 200)):
+            status = "PARTIAL"
+        elif recs:
+            status = "OK"
+        else:
+            status = f"HTTP_{status_code}" if status_code and status_code != 200 else "NO_RESULTS"
         return {
             "source_id": spec.source_id,
             "display_name": spec.display_name,
@@ -68,7 +74,7 @@ async def discover_via_api(
             "status_code": status_code,
             "records": recs,
             "total_available": int(res.get("total_available") or len(recs)),
-            "error": None,
+            "error": partial_err or (f"HTTP {status_code}" if status in ("PARTIAL",) or status.startswith("HTTP_") else None),
         }
     except Exception as exc:
         return {

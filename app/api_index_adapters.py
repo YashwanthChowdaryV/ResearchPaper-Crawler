@@ -6,6 +6,8 @@ via one shared ``DSpace7Adapter``). Reuses existing project parsers wherever pos
 from __future__ import annotations
 
 import asyncio
+from email.utils import parsedate_to_datetime
+import re
 import xml.etree.ElementTree as ET
 from typing import Any
 from urllib.parse import quote, urljoin
@@ -32,6 +34,30 @@ DEFAULT_API_HEADERS = {
 }
 
 
+def _safe_json(resp: httpx.Response) -> Any:
+    """Decode JSON safely so malformed/HTML HTTP 200 responses never raise uncaught errors."""
+    try:
+        return resp.json()
+    except Exception:
+        return None
+
+
+def _parse_retry_after(raw: str | None, default_wait: float) -> float:
+    txt = (raw or "").strip()
+    if txt.isdigit():
+        return min(12.0, max(0.5, float(txt)))
+    if txt:
+        try:
+            from datetime import datetime, timezone
+            dt = parsedate_to_datetime(txt)
+            secs = (dt - datetime.now(timezone.utc)).total_seconds()
+            if secs > 0:
+                return min(12.0, secs)
+        except Exception:
+            pass
+    return min(12.0, max(0.5, default_wait))
+
+
 async def api_request_with_retry(
     client: httpx.AsyncClient,
     method: str,
@@ -40,16 +66,15 @@ async def api_request_with_retry(
     retries: int = 2,
     **kwargs: Any,
 ) -> httpx.Response:
-    """HTTP request with polite delay, exponential backoff, and ``Retry-After`` support."""
+    """HTTP request with polite delay, exponential backoff, and capped ``Retry-After`` support."""
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
             if delay > 0:
-                await asyncio.sleep(delay if attempt == 0 else min(15.0, delay * (2 ** attempt)))
+                await asyncio.sleep(delay if attempt == 0 else min(12.0, delay * (2 ** attempt)))
             resp = await client.request(method, url, **kwargs)
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries:
-                ra = (resp.headers.get("retry-after") or "").strip()
-                wait_s = min(30.0, float(ra)) if ra.isdigit() else min(15.0, 1.5 * (2 ** attempt))
+                wait_s = _parse_retry_after(resp.headers.get("retry-after"), 1.5 * (2 ** attempt))
                 await asyncio.sleep(wait_s)
                 continue
             return resp
@@ -57,7 +82,7 @@ async def api_request_with_retry(
             last_exc = exc
             if attempt >= retries:
                 raise
-            await asyncio.sleep(min(15.0, 1.5 * (2 ** attempt)))
+            await asyncio.sleep(min(10.0, 1.5 * (2 ** attempt)))
     raise RuntimeError(f"API request failed after retries: {url} ({last_exc})")
 
 
@@ -237,7 +262,10 @@ class PubMedEutilsAdapter(BaseApiIndexAdapter):
             )
             if es.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": es.status_code}
-            er = (es.json() or {}).get("esearchresult") or {}
+            payload = _safe_json(es)
+            if not isinstance(payload, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            er = payload.get("esearchresult") or {}
             total = int(er.get("count") or 0)
             ids = er.get("idlist") or []
             if not ids:
@@ -271,7 +299,10 @@ class PMCEutilsAdapter(BaseApiIndexAdapter):
             )
             if es.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": es.status_code}
-            er = (es.json() or {}).get("esearchresult") or {}
+            payload = _safe_json(es)
+            if not isinstance(payload, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            er = payload.get("esearchresult") or {}
             total = int(er.get("count") or 0)
             ids = er.get("idlist") or []
             if not ids:
@@ -282,12 +313,22 @@ class PMCEutilsAdapter(BaseApiIndexAdapter):
             )
             if ef.status_code != 200:
                 break
-            for idx, art_xml in enumerate(parse_jats_article_set(ef.text)):
-                pmcid = f"PMC{ids[idx]}" if idx < len(ids) else None
+            art_xmls = parse_jats_article_set(ef.text)
+            for idx, art_xml in enumerate(art_xmls):
+                # Prefer PMCID embedded inside the JATS <article> itself (never misalign if order/count differs!).
                 repo_rec = parse_jats_to_repository_record(
                     art_xml, "pmc", "PubMed Central", "NCBI_EUTILS_JATS_XML",
-                    external_ids={"pmcid": pmcid} if pmcid else None,
                 )
+                m_pmc = re.search(r"<article-id[^>]*pub-id-type=['\"]pmcid?['\"][^>]*>\s*(PMC\d+|\d+)\s*</article-id>", art_xml, re.I)
+                raw_pmc = m_pmc.group(1).upper() if m_pmc else None
+                embedded_pmc = (raw_pmc if raw_pmc.startswith("PMC") else f"PMC{raw_pmc}") if raw_pmc else (repo_rec.get("external_ids") or {}).get("pmcid")
+                pmcid = embedded_pmc or (f"PMC{ids[idx]}" if len(art_xmls) == len(ids) and idx < len(ids) else None)
+                if pmcid and not embedded_pmc:
+                    repo_rec.setdefault("external_ids", {})["pmcid"] = pmcid
+                    if not repo_rec.get("article_url"):
+                        repo_rec["article_url"] = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+                    if not repo_rec.get("pdf_url"):
+                        repo_rec["pdf_url"] = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/pdf/"
                 records.append(_from_repo_record(repo_rec, "pmc", keyword, pmcid))
             retstart += len(ids)
             if retstart >= total or len(ids) < batch:
@@ -310,7 +351,9 @@ class EuropePMCIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            data = r.json() or {}
+            data = _safe_json(r)
+            if not isinstance(data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
             total = int(data.get("hitCount") or 0)
             items = ((data.get("resultList") or {}).get("result") or [])
             if not items:
@@ -342,7 +385,10 @@ class CrossrefIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            msg = (r.json() or {}).get("message") or {}
+            cr_data = _safe_json(r)
+            if not isinstance(cr_data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            msg = cr_data.get("message") or {}
             total = int(msg.get("total-results") or 0)
             items = msg.get("items") or []
             if not items:
@@ -371,7 +417,9 @@ class OpenAIREv2Adapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            data = r.json() or {}
+            data = _safe_json(r)
+            if not isinstance(data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
             total = int((data.get("header") or {}).get("numFound") or 0)
             items = data.get("results") or []
             if not items:
@@ -425,7 +473,9 @@ class OpenAlexIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            data = r.json() or {}
+            data = _safe_json(r)
+            if not isinstance(data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
             total = int((data.get("meta") or {}).get("count") or 0)
             items = data.get("results") or []
             if not items:
@@ -511,7 +561,10 @@ class ZenodoIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            hits_obj = (r.json() or {}).get("hits") or {}
+            z_data = _safe_json(r)
+            if not isinstance(z_data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            hits_obj = z_data.get("hits") or {}
             total = int(hits_obj.get("total") or 0)
             hits = hits_obj.get("hits") or []
             if not hits:
@@ -539,8 +592,10 @@ class FigshareIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": len(records), "status_code": r.status_code}
-            items = r.json() or []
+            items = _safe_json(r)
             if not isinstance(items, list) or not items:
+                if not isinstance(items, list):
+                    return {"records": records, "total_available": len(records), "status_code": 502, "partial_error": "MALFORMED_JSON"}
                 break
             for it in items[: max_results - len(records)]:
                 detail = it
@@ -575,7 +630,10 @@ class HALIndexAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            resp = (r.json() or {}).get("response") or {}
+            h_data = _safe_json(r)
+            if not isinstance(h_data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            resp = h_data.get("response") or {}
             total = int(resp.get("numFound") or 0)
             docs = resp.get("docs") or []
             if not docs:
@@ -633,8 +691,9 @@ class DSpace7Adapter(BaseApiIndexAdapter):
                 bitstreams = ((bsr.json() or {}).get("_embedded") or {}).get("bitstreams") or []
                 for bs in bitstreams:
                     nm = str(bs.get("name") or "").lower()
+                    mt = str(bs.get("mimeType") or "").lower()
                     dl = ((bs.get("_links") or {}).get("content") or {}).get("href")
-                    if dl and nm.endswith(".pdf"):
+                    if dl and (nm.endswith(".pdf") or mt == "application/pdf"):
                         return dl
         except Exception:
             return None
@@ -652,7 +711,10 @@ class DSpace7Adapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            sr = ((r.json() or {}).get("_embedded") or {}).get("searchResult") or {}
+            ds_data = _safe_json(r)
+            if not isinstance(ds_data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+            sr = (ds_data.get("_embedded") or {}).get("searchResult") or {}
             total = int((sr.get("page") or {}).get("totalElements") or 0)
             objs = ((sr.get("_embedded") or {}).get("objects") or [])
             if not objs:
@@ -670,6 +732,8 @@ class DSpace7Adapter(BaseApiIndexAdapter):
                 rec["title"] = title
                 rec["title_source"] = "DSPACE7_API"
                 raw_aus = _dspace_meta_vals(md, "dc.contributor.author") + _dspace_meta_vals(md, "dc.creator")
+                if not raw_aus:
+                    raw_aus = _dspace_meta_vals(md, "dc.contributor")
                 rec["authors"] = normalize_authors(list(dict.fromkeys(raw_aus)), "DSPACE7_API")
                 rec["author_source"] = "DSPACE7_API" if rec["authors"] else None
                 abs_v = _dspace_meta_vals(md, "dc.description.abstract")
@@ -708,7 +772,9 @@ class NVABoraAdapter(BaseApiIndexAdapter):
             )
             if r.status_code != 200:
                 return {"records": records, "total_available": total, "status_code": r.status_code}
-            data = r.json() or {}
+            data = _safe_json(r)
+            if not isinstance(data, dict):
+                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
             total = int(data.get("totalHits") or 0)
             hits = data.get("hits") or []
             if not hits:

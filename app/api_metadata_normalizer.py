@@ -65,6 +65,18 @@ def _first_author_key(authors: list[dict[str, Any]] | None) -> str:
     return toks[-1] if toks else ""
 
 
+def _author_match_key(raw_name: str | None) -> tuple[str, str]:
+    toks = re.findall(r"[a-z]+", (raw_name or "").casefold())
+    if not toks:
+        return ("", "")
+    if len(toks) == 1:
+        return (toks[0], "")
+    # Handle "Surname Initials" (Europe PMC) vs "Given Surname".
+    if len(toks) == 2 and len(toks[1]) <= 3 and len(toks[0]) > 2:
+        return (toks[0], toks[1][0])
+    return (toks[-1], toks[0][0])
+
+
 def merge_api_records(primary: dict[str, Any], secondary: dict[str, Any]) -> dict[str, Any]:
     """Merge duplicate API records without losing useful metadata or provenance."""
     for fld in ("doi", "article_url", "title", "abstract", "publication_date", "pdf_url", "fulltext_url", "xml_url", "source_record_id"):
@@ -76,19 +88,31 @@ def merge_api_records(primary: dict[str, Any], secondary: dict[str, Any]) -> dic
         primary["authors"] = list(secondary["authors"])
         primary["author_source"] = secondary.get("author_source")
     else:
-        # Enrich existing ordered authors with missing emails/affiliations only when counts/order match.
+        # Match authors strictly by (surname, first_initial) when unambiguous — never blind zip!
         p_aus = primary.get("authors") or []
         s_aus = secondary.get("authors") or []
-        if len(p_aus) == len(s_aus):
-            for pa, sa in zip(p_aus, s_aus):
-                if not pa.get("email") and sa.get("email"):
-                    pa["email"] = sa["email"]
-                    pa["email_match_source"] = sa.get("email_match_source")
-                    pa["email_match_confidence"] = sa.get("email_match_confidence")
-                if not pa.get("affiliations") and sa.get("affiliations"):
-                    pa["affiliations"] = list(sa["affiliations"])
-    for lf in ("affiliations", "emails", "unassigned_emails", "editorial_emails", "sources_seen"):
+        for pa in p_aus:
+            pk = _author_match_key(pa.get("name"))
+            if not pk[0]:
+                continue
+            hits = [sa for sa in s_aus if _author_match_key(sa.get("name")) == pk]
+            if len(hits) != 1:
+                continue
+            sa = hits[0]
+            if not pa.get("email") and sa.get("email"):
+                pa["email"] = sa["email"]
+                pa["email_match_source"] = sa.get("email_match_source")
+                pa["email_match_confidence"] = sa.get("email_match_confidence")
+            if not pa.get("affiliations") and sa.get("affiliations"):
+                pa["affiliations"] = list(sa["affiliations"])
+    for lf in ("affiliations", "emails", "editorial_emails", "sources_seen"):
         primary[lf] = list(dict.fromkeys(list(primary.get(lf) or []) + list(secondary.get(lf) or [])))
+    # Recompute unassigned_emails cleanly so newly matched emails are never left stale.
+    assigned = {a.get("email") for a in (primary.get("authors") or []) if isinstance(a, dict) and a.get("email")}
+    raw_unassigned = list(dict.fromkeys(list(primary.get("unassigned_emails") or []) + list(secondary.get("unassigned_emails") or [])))
+    all_em = list(dict.fromkeys(list(primary.get("emails") or []) + raw_unassigned))
+    primary["emails"] = all_em
+    primary["unassigned_emails"] = [e for e in all_em if e not in assigned]
     prov = dict(primary.get("metadata_provenance") or {})
     for k, v in (secondary.get("metadata_provenance") or {}).items():
         if k not in prov:
@@ -126,9 +150,16 @@ def deduplicate_api_records(records: list[dict[str, Any]]) -> tuple[list[dict[st
         if doi and doi in by_doi:
             hit = by_doi[doi]
         elif tkey and len(tkey) >= 12 and yr and f"{tkey}|{yr}" in by_title_year:
-            hit = by_title_year[f"{tkey}|{yr}"]
+            cand = by_title_year[f"{tkey}|{yr}"]
+            c_doi = normalize_doi(cand.get("doi"))
+            # Never merge two records carrying DIFFERENT non-empty DOIs!
+            if not (doi and c_doi and doi != c_doi):
+                hit = cand
         elif tkey and len(tkey) >= 12 and akey and f"{tkey}|{akey}" in by_title_author:
-            hit = by_title_author[f"{tkey}|{akey}"]
+            cand = by_title_author[f"{tkey}|{akey}"]
+            c_doi = normalize_doi(cand.get("doi"))
+            if not (doi and c_doi and doi != c_doi):
+                hit = cand
         elif sid and sid in by_src_id:
             hit = by_src_id[sid]
 
@@ -221,18 +252,27 @@ def records_to_11col_rows(records: list[dict[str, Any]]) -> list[dict[str, Any]]
             })
             continue
 
-        for idx, au in enumerate(authors):
+        seen_author_names: set[str] = set()
+        row_idx = 0
+        for au in authors:
+            nm_disp = str(au.get("name") or "").strip()
+            nm_key = nm_disp.casefold()
+            if nm_key and nm_key in seen_author_names:
+                continue
+            if nm_key:
+                seen_author_names.add(nm_key)
+            row_idx += 1
             rows.append({
                 "article_url": article_url,
                 "title": title,
                 "title_source": title_source,
-                "author_order": au.get("author_order") or (idx + 1),
-                "author_name": str(au.get("name") or ""),
+                "author_order": row_idx,
+                "author_name": nm_disp,
                 "author_source": str(au.get("source") or rec.get("author_source") or ""),
                 "author_email": str(au.get("email") or ""),
                 "email_match_confidence": "" if au.get("email_match_confidence") is None else str(au.get("email_match_confidence")),
-                "article_emails": art_emails if idx == 0 else "",
-                "unassigned_emails": unassigned if idx == 0 else "",
+                "article_emails": art_emails if row_idx == 1 else "",
+                "unassigned_emails": unassigned if row_idx == 1 else "",
                 "keyword": keyword,
             })
     return rows
