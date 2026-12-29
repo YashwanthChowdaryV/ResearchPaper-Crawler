@@ -60,3 +60,10 @@ class MedicalRepositoryCrawlRequest(BaseModel):
     download_pdfs: bool = True
     extract_metadata: bool = True
     persist_to_firestore: bool = False
+
+
+class ApiIndexCrawlRequest(BaseModel):
+    url: HttpUrl
+    keyword: str = Field(min_length=1, max_length=200)
+    max_results: int | None = Field(default=5, ge=1, le=200)
+    persist_to_firestore: bool = False

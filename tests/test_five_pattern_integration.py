@@ -65,6 +65,7 @@ def test_02_existing_routes_and_exact_11col_csv_preserved():
         "/api/v1/crawl/publisher",
         "/api/v1/crawl/custom-archive",
         "/api/v1/crawl/repository",
+        "/api/v1/crawl/api-index",
         "/api/v1/jobs/{job_id}",
     ):
         assert expected in routes, f"Missing route: {expected}"
@@ -136,12 +137,145 @@ def test_04_unsupported_and_platform_routing_boundaries():
     assert resolve_api_index_spec("https://nonexistent-journal-site.invalid/") is None
 
 
+def test_05_fastapi_api_index_endpoint_and_validation():
+    from unittest.mock import MagicMock, patch
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    from app.main import crawl_api_index
+    from app.schemas import ApiIndexCrawlRequest
+
+    jobs: dict[str, dict] = {}
+    mock_proc = MagicMock(pid=4242)
+
+    with patch("app.main.store.save_job", side_effect=lambda j: jobs.__setitem__(j["job_id"], dict(j))), \
+         patch("app.main.store.get_job", side_effect=lambda jid: dict(jobs[jid]) if jid in jobs else None), \
+         patch("app.main.subprocess.Popen", return_value=mock_proc) as popen_mock:
+        # 1. Valid request launches --engine api_index with --dry-run (default persist_to_firestore=False).
+        data = crawl_api_index(ApiIndexCrawlRequest(
+            url="https://europepmc.org/",
+            keyword="brain tumor",
+            max_results=3,
+        ))
+        assert data["engine"] == "api_index"
+        assert data["source_id"] == "europepmc"
+        assert data["status"] == "QUEUED"
+        assert data["worker_pid"] == 4242
+        assert data["persist_to_firestore"] is False
+        cmd = popen_mock.call_args.args[0]
+        assert "--engine" in cmd and "api_index" in cmd
+        assert "--dry-run" in cmd
+        assert "brain tumor" in cmd
+
+        # 2. Invalid URL -> ValidationError (FastAPI returns 422)
+        try:
+            ApiIndexCrawlRequest(url="not-a-url", keyword="cancer")
+            assert False, "Expected ValidationError"
+        except ValidationError:
+            pass
+
+        # 3. Empty keyword -> HTTP 422
+        try:
+            crawl_api_index(ApiIndexCrawlRequest(url="https://europepmc.org/", keyword="   "))
+            assert False, "Expected HTTPException 422"
+        except HTTPException as exc:
+            assert exc.status_code == 422
+
+        # 4. Excluded auth-required domain -> HTTP 400
+        try:
+            crawl_api_index(ApiIndexCrawlRequest(url="https://www.biomedcentral.com/", keyword="cancer"))
+            assert False, "Expected HTTPException 400"
+        except HTTPException as exc:
+            assert exc.status_code == 400
+
+        # 5. Unsupported domain -> HTTP 400
+        try:
+            crawl_api_index(ApiIndexCrawlRequest(url="https://unknown-invalid-host.example/", keyword="cancer"))
+            assert False, "Expected HTTPException 400"
+        except HTTPException as exc:
+            assert exc.status_code == 400
+
+
+def test_06_worker_api_index_dispatch_and_failure_handling():
+    import argparse
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from app import worker
+
+    jobs: dict[str, dict] = {"api-job-1": {"job_id": "api-job-1", "status": "QUEUED"}}
+    fake_result = {
+        "platform": "api_literature_index",
+        "source_id": "europepmc",
+        "display_name": "Europe PMC",
+        "support_class": "FULL",
+        "adapter_used": "europepmc",
+        "status": "OK",
+        "error": None,
+        "total_available": 100,
+        "record_count": 2,
+        "dedup_stats": {"unique_count": 2, "duplicates_merged": 0},
+        "diagnostics": {
+            "valid_titles": 2,
+            "valid_authors": 2,
+            "emails_found": 2,
+            "emails_matched": 2,
+            "ocr_records": 0,
+            "firebase_saved": 0,
+            "errors": [],
+        },
+    }
+    mock_crawler = MagicMock()
+    mock_crawler.__aenter__ = AsyncMock(return_value=mock_crawler)
+    mock_crawler.__aexit__ = AsyncMock(return_value=False)
+    mock_crawler.crawl = AsyncMock(return_value=fake_result)
+
+    args = argparse.Namespace(
+        job_id="api-job-1",
+        journal_url="https://europepmc.org/",
+        keyword="brain tumor",
+        max_pages=1,
+        max_pdfs=2,
+        engine="api_index",
+        dry_run=True,
+        no_download_pdfs=False,
+    )
+    with patch("app.worker.store.get_job", side_effect=lambda jid: dict(jobs[jid]) if jid in jobs else None), \
+         patch("app.worker.store.save_job", side_effect=lambda j: jobs.__setitem__(j["job_id"], dict(j))), \
+         patch("app.api_index_crawler.ApiIndexCrawler", return_value=mock_crawler):
+        asyncio.run(worker.run_job(args))
+
+    mock_crawler.crawl.assert_awaited_once()
+    call_kw = mock_crawler.crawl.call_args.kwargs
+    assert call_kw["website_url"] == "https://europepmc.org/"
+    assert call_kw["keyword"] == "brain tumor"
+    assert call_kw["max_results"] == 2
+    assert call_kw["persist_to_firestore"] is False
+    assert jobs["api-job-1"]["status"] == "COMPLETED"
+    assert jobs["api-job-1"]["engine"] == "api_index"
+    assert jobs["api-job-1"]["emails_matched_count"] == 2
+
+    # Failure handling marks job FAILED cleanly.
+    jobs["api-fail"] = {"job_id": "api-fail", "status": "QUEUED"}
+    mock_crawler.crawl = AsyncMock(side_effect=RuntimeError("mock api outage"))
+    fail_args = argparse.Namespace(**{**vars(args), "job_id": "api-fail"})
+    with patch("app.worker.store.get_job", side_effect=lambda jid: dict(jobs[jid]) if jid in jobs else None), \
+         patch("app.worker.store.save_job", side_effect=lambda j: jobs.__setitem__(j["job_id"], dict(j))), \
+         patch("app.api_index_crawler.ApiIndexCrawler", return_value=mock_crawler):
+        try:
+            asyncio.run(worker.run_job(fail_args))
+            assert False, "Expected RuntimeError"
+        except RuntimeError:
+            pass
+    assert jobs["api-fail"]["status"] == "FAILED"
+    assert jobs["api-fail"]["engine"] == "api_index"
+
+
 def main():
     tests = [
         test_01_all_five_engines_import_and_registries_isolated,
         test_02_existing_routes_and_exact_11col_csv_preserved,
         test_03_cross_pattern_dedup_and_shared_crossref_fix,
         test_04_unsupported_and_platform_routing_boundaries,
+        test_05_fastapi_api_index_endpoint_and_validation,
+        test_06_worker_api_index_dispatch_and_failure_handling,
     ]
     for fn in tests:
         fn()

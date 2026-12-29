@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from datetime import datetime, timezone
+import hashlib
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,15 @@ from app.api_index_adapters import DEFAULT_API_HEADERS
 from app.api_index_discovery import discover_via_api
 from app.api_metadata_normalizer import deduplicate_api_records, write_11col_csv
 from app.config import settings
+from app.firebase_store import store
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _stable_id(value: str) -> str:
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest()
 
 
 class ApiIndexCrawler:
@@ -77,9 +88,22 @@ class ApiIndexCrawler:
                 )
 
         deduped, dedup_stats = deduplicate_api_records(raw_records)
+        diagnostics: dict[str, Any] = {
+            "valid_titles": sum(1 for r in deduped if r.get("title")),
+            "valid_authors": sum(1 for r in deduped if r.get("authors")),
+            "emails_found": sum(len(r.get("emails") or []) for r in deduped),
+            "emails_matched": sum(
+                1 for r in deduped for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
+            ),
+            "ocr_records": sum(1 for r in deduped if r.get("ocr_pages")),
+            "firebase_saved": 0,
+            "errors": [],
+        }
+
         if persist_to_firestore:
-            # Deliberately disabled during independent Phase 5 validation; reserved for final integration.
-            raise NotImplementedError("Firestore writes are intentionally disabled on this standalone feature branch.")
+            seen_article_ids: set[str] = set()
+            for rec in deduped:
+                self._persist_record(rec, keyword, diagnostics, seen_article_ids)
 
         return {
             "platform": "api_literature_index",
@@ -95,17 +119,65 @@ class ApiIndexCrawler:
             "record_count": len(deduped),
             "dedup_stats": dedup_stats,
             "records": deduped,
-            "diagnostics": {
-                "valid_titles": sum(1 for r in deduped if r.get("title")),
-                "valid_authors": sum(1 for r in deduped if r.get("authors")),
-                "emails_found": sum(len(r.get("emails") or []) for r in deduped),
-                "emails_matched": sum(
-                    1 for r in deduped for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
-                ),
-                "ocr_records": sum(1 for r in deduped if r.get("ocr_pages")),
-                "firebase_saved": 0,
-            },
+            "diagnostics": diagnostics,
         }
+
+    def _persist_record(
+        self,
+        rec: dict[str, Any],
+        keyword: str,
+        diagnostics: dict[str, Any],
+        seen_article_ids: set[str],
+    ) -> None:
+        """Persist one normalized API-index record via existing ``app.firebase_store.store``.
+
+        Uses idempotent SHA-256 IDs and skips duplicates within the same run.
+        Storage errors are recorded in ``diagnostics['errors']`` without corrupting results.
+        """
+        try:
+            key = rec.get("doi") or rec.get("article_url") or rec.get("title") or ""
+            article_id = _stable_id(key)
+            if not key or article_id in seen_article_ids:
+                return
+            seen_article_ids.add(article_id)
+            journal_id = _stable_id(rec.get("source_name") or "api_literature_index")
+            pdf_id = _stable_id(rec.get("pdf_url") or article_id)
+            store.save_pdf_and_records(
+                None,
+                {
+                    "pdf_id": pdf_id,
+                    "article_id": article_id,
+                    "source_pdf_url": rec.get("pdf_url"),
+                    "platform": "api_literature_index",
+                    "downloaded_at": _utcnow(),
+                },
+                {
+                    "article_id": article_id,
+                    "journal_id": journal_id,
+                    "article_url": rec.get("article_url"),
+                    "pdf_id": pdf_id,
+                    "platform": "api_literature_index",
+                    "source_name": rec.get("source_name"),
+                    "sources_seen": rec.get("sources_seen") or [rec.get("source_name")],
+                    "title": rec.get("title"),
+                    "title_source": rec.get("title_source"),
+                    "doi": rec.get("doi"),
+                    "keyword": keyword,
+                    "emails": rec.get("emails") or [],
+                    "editorial_emails": rec.get("editorial_emails") or [],
+                    "unassigned_emails": rec.get("unassigned_emails") or [],
+                    "extraction_status": rec.get("extraction_status"),
+                    "created_at": _utcnow(),
+                },
+                rec.get("authors") or [],
+                [{"field": "source_name", "value": rec.get("source_name") or ""}],
+            )
+            diagnostics["firebase_saved"] += 1
+        except Exception as exc:
+            diagnostics["errors"].append({
+                "phase": "firebase_save",
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+            })
 
 
 async def _cli_main(args: argparse.Namespace) -> None:

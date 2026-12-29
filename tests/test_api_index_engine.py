@@ -255,14 +255,20 @@ async def _test_03_04_05_pagination_json_and_19_rate_limit():
         un = await discover_via_api(c, "https://not-a-repo.invalid/", "brain tumor", max_results=1)
         assert un["status"] == "UNSUPPORTED" and un["records"] == []
 
-        # End-to-end crawler orchestrator rejects persist_to_firestore=True cleanly.
+        # Persistence integration (mocked): False -> 0 writes; True -> saves unique records; error -> caught safely!
         crawler = ApiIndexCrawler()
         crawler.client = c
-        try:
-            await crawler.crawl("https://helda.helsinki.fi/", "brain tumor", max_results=1, download_pdfs=False, enrich_fulltext=False, persist_to_firestore=True)
-            assert False, "Expected NotImplementedError"
-        except NotImplementedError:
-            pass
+        save_mock = MagicMock()
+        with patch("app.api_index_crawler.store.save_pdf_and_records", new=save_mock):
+            r_dry = await crawler.crawl("https://helda.helsinki.fi/", "brain tumor", max_results=1, download_pdfs=False, enrich_fulltext=False, persist_to_firestore=False)
+            assert save_mock.call_count == 0 and r_dry["diagnostics"]["firebase_saved"] == 0
+            r_live = await crawler.crawl("https://helda.helsinki.fi/", "brain tumor", max_results=1, download_pdfs=False, enrich_fulltext=False, persist_to_firestore=True)
+            assert save_mock.call_count == 1 and r_live["diagnostics"]["firebase_saved"] == 1
+        err_mock = MagicMock(side_effect=RuntimeError("mock firestore outage"))
+        with patch("app.api_index_crawler.store.save_pdf_and_records", new=err_mock):
+            r_err = await crawler.crawl("https://helda.helsinki.fi/", "brain tumor", max_results=1, download_pdfs=False, enrich_fulltext=False, persist_to_firestore=True)
+            assert r_err["record_count"] == 1 and r_err["diagnostics"]["firebase_saved"] == 0
+            assert any(e.get("phase") == "firebase_save" for e in r_err["diagnostics"]["errors"])
 
 
 def test_16_hardened_dedup_merge_and_duplicate_author_guard():

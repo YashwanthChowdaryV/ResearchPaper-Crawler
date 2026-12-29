@@ -1,6 +1,6 @@
-# ResearchReach — Unified OJS & Multi-Publisher Academic Crawler
+# ResearchReach — Unified 5-Pattern Academic Research Paper Crawler
 
-Automated Windows-compatible academic research paper crawler and metadata extraction system supporting **Open Journal Systems (OJS)** journals and **multi-publisher websites** through a shared FastAPI backend, independent Windows worker subprocesses, Firebase Firestore persistence, local PDF storage, and a deterministic 11-column Excel CSV exporter.
+Automated Windows-compatible academic research paper crawler and metadata extraction system supporting **5 independent crawler patterns** through a shared FastAPI backend, independent Windows worker subprocesses, Firebase Firestore persistence, local PDF storage, and a deterministic 11-column Excel CSV exporter.
 
 ---
 
@@ -9,9 +9,12 @@ Automated Windows-compatible academic research paper crawler and metadata extrac
 ```text
 FastAPI (app/main.py)
  ├── GET  /health
- ├── POST /api/v1/crawl/ojs        ──► subprocess: python -m app.worker --job-id ... (default --engine ojs)
- ├── POST /api/v1/crawl/publisher  ──► subprocess: python -m app.worker --engine publisher --job-id ...
- └── GET  /api/v1/jobs/{job_id}    ──► Firestore crawl_jobs status & diagnostics
+ ├── POST /api/v1/crawl/ojs             ──► worker --engine ojs                (OJSCrawler)
+ ├── POST /api/v1/crawl/publisher       ──► worker --engine publisher          (PublisherCrawler)
+ ├── POST /api/v1/crawl/custom-archive  ──► worker --engine custom_archive     (CustomArchiveCrawler)
+ ├── POST /api/v1/crawl/repository      ──► worker --engine medical_repository (MedicalRepositoryCrawler)
+ ├── POST /api/v1/crawl/api-index       ──► worker --engine api_index          (ApiIndexCrawler)
+ └── GET  /api/v1/jobs/{job_id}         ──► Firestore crawl_jobs status & diagnostics
 
 Independent Windows Worker (app/worker.py, WindowsProactorEventLoopPolicy)
  ├── engine == "ojs"       ──► OJSCrawler (app/ojs.py)
@@ -110,6 +113,9 @@ Start FastAPI:
 - `GET /health` — Health check (`firebase_configured`, `grobid_configured`).
 - `POST /api/v1/crawl/ojs` — Launches an independent OJS worker subprocess (`200 QUEUED` + `worker_pid`). Supports optional `force_reprocess` and `skip_existing` (both default `false`).
 - `POST /api/v1/crawl/publisher` — Launches an independent publisher worker subprocess (`200 QUEUED` + `worker_pid`). Supports `download_pdfs`, `persist_to_firestore`, and `enable_public_api_fallback` (all default `true`).
+- `POST /api/v1/crawl/custom-archive` — Launches a Custom HTML/PHP Archive worker (`--engine custom_archive`).
+- `POST /api/v1/crawl/repository` — Launches a Medical Repository / Preprint Server worker (`--engine medical_repository`, default `persist_to_firestore=false`).
+- `POST /api/v1/crawl/api-index` — Launches an API-First Medical Literature Index worker (`--engine api_index`, 19 verified unauthenticated APIs across 12 reusable adapters). Request body: `{"url": "https://europepmc.org/", "keyword": "brain tumor", "max_results": 5, "persist_to_firestore": false}`. Returns `422` for invalid URL/empty keyword and `400` for excluded/unsupported domains.
 - `GET /api/v1/jobs/{job_id}` — Polls job status, counts, `support_status`, `source_strategy`, `adapter_used`, and `failure_category`.
 
 ### Direct Worker CLI
@@ -119,6 +125,12 @@ Start FastAPI:
 
 # Publisher dry-run crawl (no Firestore writes)
 .\.venv\Scripts\python.exe -m app.worker --engine publisher --job-id test-pub --journal-url "https://www.frontiersin.org/journals/medicine" --keyword "" --max-pages 2 --max-pdfs 1 --dry-run --no-download-pdfs
+
+# Pattern 5 API-first worker dry-run crawl (no Firestore writes)
+.\.venv\Scripts\python.exe -m app.worker --engine api_index --job-id test-api --journal-url "https://europepmc.org/" --keyword "brain tumor" --max-pages 1 --max-pdfs 3 --dry-run
+
+# Pattern 5 standalone CLI (exact 11-column CSV export)
+.\.venv\Scripts\python.exe -m app.api_index_crawler --url "https://europepmc.org/" --keyword "brain tumor" --max-results 5 --csv reports\europepmc_brain_tumor.csv
 ```
 
 ---

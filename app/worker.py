@@ -197,6 +197,56 @@ async def run_job(args):
             )
             return
 
+        if engine == "api_index":
+            from app.api_index_crawler import ApiIndexCrawler
+
+            persist_to_firestore = not bool(getattr(args, "dry_run", False))
+            download_pdfs = not bool(getattr(args, "no_download_pdfs", False))
+
+            async with ApiIndexCrawler() as api_crawler:
+                result = await api_crawler.crawl(
+                    website_url=args.journal_url,
+                    keyword=args.keyword,
+                    max_results=args.max_pdfs,
+                    download_pdfs=download_pdfs,
+                    enable_ocr=True,
+                    persist_to_firestore=persist_to_firestore,
+                )
+
+            diag = result.get("diagnostics") or {}
+            persist_job_update(job_id, {
+                "status": "COMPLETED",
+                "engine": "api_index",
+                "platform": "api_literature_index",
+                "source_id": result.get("source_id"),
+                "display_name": result.get("display_name"),
+                "support_class": result.get("support_class"),
+                "adapter_used": result.get("adapter_used"),
+                "extraction_status": result.get("status"),
+                "completed_at": utcnow(),
+                "discovered_article_count": result.get("total_available", 0),
+                "matching_pdf_count": result.get("record_count", 0),
+                "unique_record_count": (result.get("dedup_stats") or {}).get("unique_count", result.get("record_count", 0)),
+                "valid_titles_count": diag.get("valid_titles", 0),
+                "valid_authors_count": diag.get("valid_authors", 0),
+                "emails_found_count": diag.get("emails_found", 0),
+                "emails_matched_count": diag.get("emails_matched", 0),
+                "ocr_records_count": diag.get("ocr_records", 0),
+                "firebase_saved_count": diag.get("firebase_saved", 0),
+                "error_count": len(diag.get("errors") or []) + (1 if result.get("error") else 0),
+                "error": result.get("error"),
+            })
+
+            print(
+                f"[WORKER] Completed api_index {job_id}: "
+                f"source={result.get('source_id')}, "
+                f"{result.get('record_count', 0)} records, "
+                f"status={result.get('status')}, "
+                f"adapter={result.get('adapter_used')}",
+                flush=True,
+            )
+            return
+
         async with OJSCrawler() as crawler:
             result = await crawler.crawl(
                 journal_url=args.journal_url,
@@ -278,7 +328,7 @@ def main():
     parser.add_argument("--max-pdfs", type=int, required=True)
     parser.add_argument("--force-reprocess", action="store_true", default=False)
     parser.add_argument("--skip-existing", action="store_true", default=False)
-    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive", "medical_repository"], default="ojs")
+    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive", "medical_repository", "api_index"], default="ojs")
     parser.add_argument("--subject", default=None)
     parser.add_argument("--date-from", default=None)
     parser.add_argument("--date-to", default=None)
