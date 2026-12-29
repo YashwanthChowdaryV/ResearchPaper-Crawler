@@ -1,0 +1,151 @@
+"""Independent 5th Pattern: API-First Medical Literature Index Crawler.
+
+Accepts only ``(website_url, keyword)`` (+ optional safe limits) and:
+  1. Discovers matching papers through verified unauthenticated public search APIs.
+  2. Normalizes metadata & deduplicates across APIs.
+  3. Enriches missing titles, authors, and author emails via JATS/XML, HTML, PDF, and selective OCR.
+  4. Exports the EXACT 11-column ResearchReach CSV (``export_clean_csv.CSV_COLUMNS``).
+
+Standalone — does NOT modify or couple into the existing 4 crawler engines.
+Usage (Windows PowerShell):
+  .venv\\Scripts\\python.exe -m app.api_index_crawler --url https://europepmc.org/ --keyword "brain tumor" --max-results 5 --csv exports\\api_index_sample.csv
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.api_fulltext_resolver import ApiFullTextResolver
+from app.api_index_adapters import DEFAULT_API_HEADERS
+from app.api_index_discovery import discover_via_api
+from app.api_metadata_normalizer import deduplicate_api_records, write_11col_csv
+from app.config import settings
+
+
+class ApiIndexCrawler:
+    """Generic API-first crawler supporting all 19 verified unauthenticated targets."""
+
+    def __init__(
+        self,
+        timeout_seconds: float = 25.0,
+        pdf_dir: Path | str | None = None,
+    ):
+        self.timeout = float(timeout_seconds)
+        self.pdf_dir = Path(pdf_dir) if pdf_dir else Path(settings.local_data_dir) / "api_index_pdfs"
+        self.resolver = ApiFullTextResolver(self.pdf_dir, timeout_seconds=self.timeout)
+        self.client: httpx.AsyncClient | None = None
+
+    async def __aenter__(self):
+        self.client = httpx.AsyncClient(
+            headers=DEFAULT_API_HEADERS,
+            timeout=self.timeout,
+            follow_redirects=True,
+        )
+        return self
+
+    async def __aexit__(self, *args):
+        if self.client:
+            await self.client.aclose()
+
+    async def crawl(
+        self,
+        website_url: str,
+        keyword: str,
+        max_results: int = 5,
+        download_pdfs: bool = True,
+        enable_ocr: bool = True,
+        enrich_fulltext: bool = True,
+        persist_to_firestore: bool = False,
+    ) -> dict[str, Any]:
+        """Run API-first discovery + full-text/OCR enrichment + deduplication."""
+        assert self.client is not None, "Use ApiIndexCrawler as an async context manager."
+        disc = await discover_via_api(self.client, website_url, keyword, max_results=max_results)
+        raw_records = list(disc.get("records") or [])
+
+        if enrich_fulltext and raw_records:
+            for rec in raw_records:
+                await self.resolver.enrich(
+                    self.client,
+                    rec,
+                    download_pdfs=download_pdfs,
+                    enable_ocr=enable_ocr,
+                )
+
+        deduped, dedup_stats = deduplicate_api_records(raw_records)
+        if persist_to_firestore:
+            # Deliberately disabled during independent Phase 5 validation; reserved for final integration.
+            raise NotImplementedError("Firestore writes are intentionally disabled on this standalone feature branch.")
+
+        return {
+            "platform": "api_literature_index",
+            "website_url": website_url,
+            "keyword": keyword,
+            "source_id": disc.get("source_id"),
+            "display_name": disc.get("display_name"),
+            "support_class": disc.get("support_class"),
+            "adapter_used": disc.get("adapter_used"),
+            "status": disc.get("status"),
+            "error": disc.get("error"),
+            "total_available": disc.get("total_available", 0),
+            "record_count": len(deduped),
+            "dedup_stats": dedup_stats,
+            "records": deduped,
+            "diagnostics": {
+                "valid_titles": sum(1 for r in deduped if r.get("title")),
+                "valid_authors": sum(1 for r in deduped if r.get("authors")),
+                "emails_found": sum(len(r.get("emails") or []) for r in deduped),
+                "emails_matched": sum(
+                    1 for r in deduped for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
+                ),
+                "ocr_records": sum(1 for r in deduped if r.get("ocr_pages")),
+                "firebase_saved": 0,
+            },
+        }
+
+
+async def _cli_main(args: argparse.Namespace) -> None:
+    async with ApiIndexCrawler(timeout_seconds=args.timeout) as crawler:
+        res = await crawler.crawl(
+            website_url=args.url,
+            keyword=args.keyword,
+            max_results=args.max_results,
+            download_pdfs=not args.no_download_pdfs,
+            enable_ocr=not args.no_ocr,
+            persist_to_firestore=False,
+        )
+    d = res["diagnostics"]
+    print(
+        f"[API-INDEX] source={res['source_id']} adapter={res['adapter_used']} status={res['status']} "
+        f"total={res['total_available']} n={res['record_count']} "
+        f"titles={d['valid_titles']} authors={d['valid_authors']} "
+        f"emails_matched={d['emails_matched']}/{d['emails_found']} ocr={d['ocr_records']} fb={d['firebase_saved']}"
+    )
+    if res.get("error"):
+        print(f"[API-INDEX] note: {res['error']}")
+    if args.csv and res["records"]:
+        out = write_11col_csv(res["records"], args.csv)
+        print(f"[API-INDEX] Saved 11-column CSV -> {out}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="ResearchReach API-First Medical Literature Index Crawler")
+    parser.add_argument("--url", required=True, help="Target website URL (e.g. https://europepmc.org/)")
+    parser.add_argument("--keyword", required=True, help='Search keyword (e.g. "brain tumor")')
+    parser.add_argument("--max-results", type=int, default=5)
+    parser.add_argument("--timeout", type=float, default=25.0)
+    parser.add_argument("--no-download-pdfs", action="store_true", default=False)
+    parser.add_argument("--no-ocr", action="store_true", default=False)
+    parser.add_argument("--csv", default="", help="Optional output path for exact 11-column CSV")
+    args = parser.parse_args()
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+    asyncio.run(_cli_main(args))
+
+
+if __name__ == "__main__":
+    main()
