@@ -20,6 +20,7 @@ data/repository_profiles.json
 .repository_profiles_*.tmp
 data/pdfs/*.pdf
 data/repository_pdfs/*.pdf
+data/api_index_pdfs/*.pdf
 .pytest_cache/
 .mypy_cache/
 .idea/
