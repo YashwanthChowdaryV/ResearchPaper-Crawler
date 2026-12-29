@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 
 from app.schemas import (
+    ApiIndexCrawlRequest,
     CrawlRequest,
     CustomArchiveCrawlRequest,
     HealthResponse,
@@ -433,4 +434,105 @@ def crawl_medical_repository(request: MedicalRepositoryCrawlRequest):
         raise HTTPException(
             status_code=500,
             detail=f"Could not launch medical repository worker: {type(exc).__name__}: {exc}",
+        )
+
+
+@app.post("/api/v1/crawl/api-index")
+def crawl_api_index(request: ApiIndexCrawlRequest):
+    """Launch an API-first medical literature index crawl inside the independent Windows worker."""
+    from app.api_index_profiles import get_exclusion_reason, resolve_api_index_spec
+
+    target_url = str(request.url)
+    keyword = (request.keyword or "").strip()
+    if not keyword:
+        raise HTTPException(status_code=422, detail="Keyword must not be empty.")
+
+    spec = resolve_api_index_spec(target_url)
+    if spec is None:
+        excl = get_exclusion_reason(target_url)
+        reason = excl["reason"] if excl else f"Unsupported API-first domain: {target_url}"
+        raise HTTPException(status_code=400, detail=reason)
+
+    job_id = str(uuid.uuid4())
+    max_results = request.max_results or 5
+
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOG_DIR / f"job_{job_id}.log"
+
+    job = {
+        "job_id": job_id,
+        "engine": "api_index",
+        "platform": "api_literature_index",
+        "source_id": spec.source_id,
+        "adapter_used": spec.adapter_key,
+        "status": "QUEUED",
+        "journal_url": target_url,
+        "keyword": keyword,
+        "max_pages": 1,
+        "max_pdfs": max_results,
+        "max_results": max_results,
+        "persist_to_firestore": bool(request.persist_to_firestore),
+        "worker_log": str(log_path),
+        "created_at": utcnow(),
+    }
+
+    try:
+        store.save_job(job)
+
+        command = [
+            sys.executable,
+            "-m",
+            "app.worker",
+            "--engine", "api_index",
+            "--job-id", job_id,
+            "--journal-url", target_url,
+            "--keyword", keyword,
+            "--max-pages", "1",
+            "--max-pdfs", str(max_results),
+        ]
+        if not request.persist_to_firestore:
+            command.append("--dry-run")
+
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        with open(log_path, "a", encoding="utf-8") as log_file:
+            process = subprocess.Popen(
+                command,
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+
+        return {
+            "job_id": job_id,
+            "engine": "api_index",
+            "platform": "api_literature_index",
+            "source_id": spec.source_id,
+            "adapter_used": spec.adapter_key,
+            "keyword": keyword,
+            "max_results": max_results,
+            "persist_to_firestore": bool(request.persist_to_firestore),
+            "status": "QUEUED",
+            "worker_pid": process.pid,
+            "message": "API-first literature crawl started in an independent worker process.",
+        }
+    except Exception as exc:
+        try:
+            current_job = store.get_job(job_id)
+            if current_job:
+                current_job.update({
+                    "status": "FAILED",
+                    "engine": "api_index",
+                    "completed_at": utcnow(),
+                    "failure_category": "SUBPROCESS_LAUNCH_ERROR",
+                    "error": f"{type(exc).__name__}: {exc}"[:1000],
+                })
+                store.save_job(current_job)
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not launch api_index worker: {type(exc).__name__}: {exc}",
         )

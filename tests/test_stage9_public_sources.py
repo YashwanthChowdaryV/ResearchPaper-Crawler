@@ -173,12 +173,91 @@ def test_crossref_metadata_only_mock():
     assert rec["publication_year"] == 2025
 
 
+def test_publisher_fallback_on_redirect_503_and_no_articles_found():
+    import asyncio
+    from unittest.mock import AsyncMock
+    from app.publisher_crawler import PublisherCrawler
+
+    async def _run():
+        # 1. biomedcentral.com redirects to link.springer.com/brands/bmc (503, no "springernature" string)
+        bmc_resp = httpx.Response(
+            503,
+            text="<html><title>Page Unavailable</title></html>",
+            request=httpx.Request("GET", "https://link.springer.com/brands/bmc"),
+        )
+        fake_epmc = {
+            "status": 200,
+            "hit_count": 10,
+            "records": [{
+                "source_strategy": "EUROPE_PMC_JATS_XML",
+                "title": "BMC Fallback Article",
+                "authors": [{"name": "Jane Doe", "author_order": 1, "email": "jane@example.edu"}],
+                "emails": ["jane@example.edu"],
+            }],
+        }
+        crawler = PublisherCrawler(timeout_seconds=5.0, delay_seconds=0.0)
+        with (
+            patch.object(crawler, "_get", AsyncMock(return_value=bmc_resp)),
+            patch("app.publisher_crawler.fetch_europe_pmc_articles", return_value=fake_epmc) as mock_epmc,
+        ):
+            res = await crawler.crawl(
+                start_url="https://www.biomedcentral.com/",
+                keyword="brain tumor",
+                max_pages=1,
+                max_pdfs=1,
+                download_pdfs=False,
+                persist_to_firestore=False,
+                enable_public_api_fallback=True,
+            )
+        assert mock_epmc.called
+        assert res["support_status"] == "FULL_EXTRACTION"
+        assert res["source_strategy"] == "EUROPE_PMC_JATS_XML"
+        assert res["journal"]["platform_detection"]["platform"] == "SPRINGER_NATURE_BMC"
+
+        # 2. journals.plos.org/plosone/ returns 200 with no matching article links -> NO_ARTICLES_FOUND fallback
+        plos_resp = httpx.Response(
+            200,
+            text="<html><body><p>PLOS ONE landing</p></body></html>",
+            request=httpx.Request("GET", "https://journals.plos.org/plosone/"),
+        )
+        fake_plos = {
+            "status": 200,
+            "hit_count": 100,
+            "records": [{
+                "source_strategy": "PLOS_API_JATS_XML",
+                "title": "PLOS Fallback Article",
+                "authors": [{"name": "John Smith", "author_order": 1, "email": "john@example.edu"}],
+                "emails": ["john@example.edu"],
+            }],
+        }
+        crawler2 = PublisherCrawler(timeout_seconds=5.0, delay_seconds=0.0)
+        with (
+            patch.object(crawler2, "_get", AsyncMock(return_value=plos_resp)),
+            patch("app.publisher_crawler.fetch_plos_articles", return_value=fake_plos) as mock_plos,
+        ):
+            res2 = await crawler2.crawl(
+                start_url="https://journals.plos.org/plosone/",
+                keyword="brain tumor",
+                max_pages=1,
+                max_pdfs=1,
+                download_pdfs=False,
+                persist_to_firestore=False,
+                enable_public_api_fallback=True,
+            )
+        assert mock_plos.called
+        assert res2["support_status"] == "FULL_EXTRACTION"
+        assert res2["source_strategy"] == "PLOS_API_JATS_XML"
+
+    asyncio.run(_run())
+
+
 def main():
     tests = [
         test_parse_oai_dc_xml_skips_deleted_and_preserves_order,
         test_plos_api_with_jats_mock,
         test_europe_pmc_oa_jats_and_timeout_fallback,
         test_crossref_metadata_only_mock,
+        test_publisher_fallback_on_redirect_503_and_no_articles_found,
     ]
     for fn in tests:
         fn()
