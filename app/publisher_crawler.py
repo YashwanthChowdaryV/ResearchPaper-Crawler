@@ -338,6 +338,10 @@ class PublisherCrawler:
         home_url = str(home_resp.url)
         home_soup = BeautifulSoup(home_html, "lxml")
         identification = identify_publisher_platform(home_url, home_html, home_soup)
+        if identification.get("platform") == "UNKNOWN" and home_url != start_url:
+            start_ident = identify_publisher_platform(start_url, "", None)
+            if start_ident.get("platform") != "UNKNOWN":
+                identification = start_ident
         adapter = get_adapter(identification)
 
         challenge = detect_anti_bot_challenge(home_html) or adapter.detect_access_gate(home_url, home_html)
@@ -569,7 +573,8 @@ class PublisherCrawler:
         if (
             not results
             and enable_public_api_fallback
-            and diagnostics.get("failure_category") in {"BROWSER_VERIFICATION_GATE", "ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED"}
+            and diagnostics.get("failure_category")
+            in {"BROWSER_VERIFICATION_GATE", "ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "NO_ARTICLES_FOUND"}
         ):
             fb = await self._try_public_api_fallback(
                 home_url, identification, adapter.name, keyword, max_pdfs, diagnostics
