@@ -319,6 +319,84 @@ def test_18_19_20_worker_fastapi_and_11col_csv():
         assert reader[1]["article_emails"] == ""
 
 
+def test_21_international_profiles_graphql_and_restricted_fallback():
+    from app.js_profiles import resolve_profile_issn
+
+    # All 7 international platform families resolve cleanly & map ISSNs
+    intl_samples = [
+        ("https://journals.lww.com/anesthesiology", "lww_wolters_kluwer", "0003-3022"),
+        ("https://www.ahajournals.org/journal/circ", "aha_journals", "0009-7322"),
+        ("https://ascopubs.org/journal/jco", "asco_pubs", "0732-183X"),
+        ("https://thejns.org/", "jns_publishing", "0022-3085"),
+        ("https://www.jbjs.org/", "jbjs_wk", "0021-9355"),
+        ("https://journals.sagepub.com/home/smo", "sage_journals", "2050-3121"),
+        ("https://onlinelibrary.wiley.com/journal/14681331", "wiley_onlinelibrary", "1351-5101"),
+        ("https://alz-journals.onlinelibrary.wiley.com/journal/15525279", "wiley_onlinelibrary", "1552-5260"),
+    ]
+    for url, expected_prof, expected_issn in intl_samples:
+        p = resolve_js_profile(url)
+        assert p.profile_id == expected_prof, f"{url} -> {p.profile_id}"
+        assert resolve_profile_issn(url, p) == expected_issn, f"{url} -> {resolve_profile_issn(url, p)}"
+
+    # CloudFront 403 detection
+    assert detect_access_restriction(403, "<title>ERROR: The request could not be satisfied</title>") == "CLOUDFLARE_OR_ANTI_BOT_403"
+
+    # GraphQL Relay edges[].node extraction
+    gql = {
+        "data": {
+            "articles": {
+                "edges": [
+                    {"node": {"title": "GraphQL Stroke Biomarker Study", "doi": "10.1161/str.2026.1", "authors": [{"name": "Jane Doe", "email": "jane@uni.edu"}]}},
+                ]
+            }
+        }
+    }
+    recs = extract_records_from_json_payload(gql, "https://example.org/graphql")
+    assert len(recs) == 1 and recs[0]["title"] == "GraphQL Stroke Biomarker Study"
+    assert recs[0]["authors"][0]["email"] == "jane@uni.edu"
+
+    # Truncated PDF fragment ("and Outcomes Research") must NOT beat a full HTML citation_title
+    rec_meta = extract_js_article_metadata(
+        "<html><head><meta name='citation_title' content='Utilization of Pembrolizumab Within and Across Tumor Types'><meta name='citation_author' content='Sabine Oskar'></head></html>",
+        "https://jheor.org/article/1",
+        pdf_meta={"title": "and Outcomes Research"},
+    )
+    assert rec_meta["title"] == "Utilization of Pembrolizumab Within and Across Tumor Types"
+
+    # Restricted Cloudflare 403 site transparently falls back to official Europe PMC OA / Crossref API
+    async def _fb():
+        def handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, text="<title>Just a moment...</title>")
+        fake_fb = {
+            "mode": "europe_pmc",
+            "hit_count": 42,
+            "records": [{
+                "article_url": "https://europepmc.org/article/PMC/999",
+                "title": "SAGE Open Medicine Diabetes Study",
+                "title_source": "JATS_XML",
+                "authors": [{"name": "Alex Rivera", "author_order": 1, "email": "alex@uni.edu"}],
+                "author_source": "JATS_XML",
+                "emails": ["alex@uni.edu"],
+                "unassigned_emails": [],
+                "editorial_emails": [],
+                "source_strategy": "EUROPE_PMC_JATS_XML",
+                "extraction_mode": "PUBLIC_API_FALLBACK_EPMC_JATS",
+            }],
+        }
+        async with JsRenderedCrawler(timeout_seconds=5.0) as c:
+            c.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            with patch("app.js_crawler.fetch_public_journal_api_fallback", return_value=fake_fb) as m_fb:
+                res = await c.crawl("https://journals.sagepub.com/home/smo", keyword="diabetes", max_articles=1, download_pdfs=False, persist_to_firestore=False)
+        assert m_fb.called
+        assert res["site_detection"]["direct_access_status"] == "BLOCKED_OR_RESTRICTED"
+        assert res["site_detection"]["classification"] == "PUBLIC_API_AVAILABLE"
+        assert res["support_status"] == "FULL_EXTRACTION"
+        assert res["query_mode"] == "keyword_search"
+        assert res["records"][0]["authors"][0]["email"] == "alex@uni.edu"
+
+    asyncio.run(_fb())
+
+
 def main():
     tests = [
         test_01_static_html_with_js_enhancement,
@@ -330,6 +408,7 @@ def main():
         test_12_13_14_16_metadata_dedup_missing_authors_emails_and_editorial_guard,
         test_17_restriction_detection_and_article_failure_isolation,
         test_18_19_20_worker_fastapi_and_11col_csv,
+        test_21_international_profiles_graphql_and_restricted_fallback,
     ]
     for fn in tests:
         fn()

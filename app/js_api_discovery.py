@@ -33,11 +33,36 @@ def is_candidate_json_endpoint(url: str, content_type: str = "") -> bool:
     return bool(_ARTICLE_URL_HINT.search(url))
 
 
+def _unwrap_graphql_nodes(obj: Any) -> list[dict[str, Any]]:
+    """Extract node dicts from GraphQL Relay-style ``edges[].node`` / ``nodes[]`` payloads."""
+    out: list[dict[str, Any]] = []
+    if not isinstance(obj, dict):
+        return out
+    data = obj.get("data") if isinstance(obj.get("data"), dict) else obj
+    for val in data.values():
+        if isinstance(val, dict):
+            if isinstance(val.get("edges"), list):
+                for edge in val["edges"]:
+                    if isinstance(edge, dict) and isinstance(edge.get("node"), dict):
+                        out.append(edge["node"])
+            if isinstance(val.get("nodes"), list):
+                for node in val["nodes"]:
+                    if isinstance(node, dict):
+                        out.append(node)
+            if not out:
+                out.extend(_unwrap_graphql_nodes(val))
+    return out
+
+
 def _find_record_lists(obj: Any, depth: int = 0) -> list[list[dict[str, Any]]]:
-    """Recursively locate candidate arrays of article-like dicts inside a JSON payload."""
+    """Recursively locate candidate arrays of article-like dicts inside REST or GraphQL JSON."""
     if depth > 4:
         return []
     found: list[list[dict[str, Any]]] = []
+    if depth == 0 and isinstance(obj, dict) and "data" in obj:
+        gql_nodes = _unwrap_graphql_nodes(obj)
+        if gql_nodes:
+            found.append(gql_nodes)
     if isinstance(obj, list):
         dict_items = [x for x in obj if isinstance(x, dict)]
         if len(dict_items) >= 1 and sum(
@@ -50,6 +75,116 @@ def _find_record_lists(obj: Any, depth: int = 0) -> list[list[dict[str, Any]]]:
         for val in obj.values():
             found.extend(_find_record_lists(val, depth + 1))
     return found
+
+
+def fetch_public_journal_api_fallback(
+    issn: str,
+    keyword: str = "",
+    max_results: int = 3,
+    fetch_jats: bool = True,
+) -> dict[str, Any]:
+    """Official unauthenticated fallback for restricted international publisher frontends.
+
+    Reuses ``app.publisher_public_sources`` directly (zero duplication, zero anti-bot bypass):
+      1. Europe PMC OA search by ISSN (+ keyword) with JATS XML extraction when OA full text exists.
+      2. Crossref Works API by ISSN (+ keyword) as honest ``METADATA_ONLY`` fallback.
+    """
+    from app.publisher_metadata import parse_jats_xml
+    from app.publisher_public_sources import fetch_crossref_journal_works, fetch_europe_pmc_articles
+
+    kw = (keyword or "").strip()
+    epmc_query = f"ISSN:{issn} AND OPEN_ACCESS:Y"
+    if kw:
+        epmc_query = f"({epmc_query}) AND {kw}"
+    epmc = fetch_europe_pmc_articles(epmc_query, max_results=max_results, fetch_jats=fetch_jats)
+    recs = epmc.get("records") or []
+    if recs:
+        import httpx
+
+        normalized: list[dict[str, Any]] = []
+        for r in recs:
+            src_strat = r.get("source_strategy")
+            authors = list(r.get("authors") or [])
+            emails = list(r.get("emails") or [])
+            title = r.get("title")
+            title_src = r.get("title_source") or "EUROPE_PMC_API"
+            author_src = r.get("author_source")
+            doi = r.get("doi")
+            pmcid = str(r.get("pmcid") or "")
+
+            # Fallback to official NCBI EFetch db=pmc JATS XML when Europe PMC fullTextXML returns 500/timeout.
+            if fetch_jats and src_strat != "EUROPE_PMC_JATS_XML" and pmcid.upper().startswith("PMC"):
+                pmc_num = pmcid[3:]
+                if pmc_num.isdigit():
+                    try:
+                        xr = httpx.get(
+                            f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={pmc_num}&retmode=xml",
+                            timeout=12.0,
+                        )
+                        if xr.status_code == 200 and "<article" in (xr.text or "")[:1500]:
+                            jats = parse_jats_xml(xr.text, page_url=r.get("article_url") or "")
+                            if jats.get("title"):
+                                title = jats["title"]
+                                title_src = "NCBI_PMC_JATS_XML"
+                                if jats.get("author_records"):
+                                    authors = jats["author_records"]
+                                    author_src = "NCBI_PMC_JATS_XML"
+                                if jats.get("emails"):
+                                    emails = list(jats["emails"])
+                                doi = jats.get("doi") or doi
+                                src_strat = "EUROPE_PMC_JATS_XML"
+                    except Exception:
+                        pass
+
+            assigned = {a.get("email") for a in authors if isinstance(a, dict) and a.get("email")}
+            normalized.append({
+                "article_url": r.get("article_url") or "",
+                "title": title,
+                "title_source": title_src,
+                "authors": authors,
+                "author_source": author_src,
+                "doi": doi,
+                "pdf_url": r.get("pdf_url"),
+                "emails": emails,
+                "unassigned_emails": [e for e in emails if e not in assigned],
+                "editorial_emails": [],
+                "extraction_mode": "PUBLIC_API_FALLBACK_EPMC_JATS" if src_strat == "EUROPE_PMC_JATS_XML" else "PUBLIC_API_FALLBACK_EPMC_META",
+                "source_strategy": src_strat,
+                "keyword": kw,
+                "platform": "javascript",
+            })
+        return {
+            "mode": "europe_pmc",
+            "hit_count": int(epmc.get("hit_count") or len(normalized)),
+            "records": normalized,
+        }
+
+    # Crossref Works fallback (honest METADATA_ONLY when no OA full text exists in Europe PMC)
+    cr = fetch_crossref_journal_works(issn=issn, max_results=max_results)
+    cr_recs = cr.get("records") or []
+    out_cr: list[dict[str, Any]] = []
+    for r in cr_recs:
+        out_cr.append({
+            "article_url": r.get("article_url") or "",
+            "title": r.get("title"),
+            "title_source": r.get("title_source") or "CROSSREF_API",
+            "authors": list(r.get("authors") or []),
+            "author_source": r.get("author_source"),
+            "doi": r.get("doi"),
+            "pdf_url": None,
+            "emails": [],
+            "unassigned_emails": [],
+            "editorial_emails": [],
+            "extraction_mode": "PUBLIC_API_FALLBACK_CROSSREF",
+            "source_strategy": "CROSSREF_METADATA",
+            "keyword": kw,
+            "platform": "javascript",
+        })
+    return {
+        "mode": "crossref",
+        "hit_count": int(cr.get("total_results") or len(out_cr)),
+        "records": out_cr,
+    }
 
 
 def _extract_authors(item: dict[str, Any]) -> list[dict[str, Any]]:

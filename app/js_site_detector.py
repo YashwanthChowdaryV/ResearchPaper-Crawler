@@ -19,7 +19,8 @@ _ANTI_BOT_RE = re.compile(
     r"just a moment\.\.\.|challenges\.cloudflare\.com|cf-browser-verification|"
     r"making sure you['’]re not a bot|anubis_challenge|"
     r"bm-verify|ak_bmsc|perimeterx|px-captcha|datadome|verify you are human|"
-    r"/products/assets/challenge-|access denied|<title[^>]*>\s*client\s+challenge\s*</title>",
+    r"/products/assets/challenge-|access denied|<title[^>]*>\s*client\s+challenge\s*</title>|"
+    r"the request could not be satisfied",
     re.I,
 )
 _CAPTCHA_GATE_RE = re.compile(r"hcaptcha\.com/1/api\.js", re.I)
@@ -34,7 +35,8 @@ _FW_PATTERNS = (
     ("ANGULAR_SPA", re.compile(r"ng-version=|<app-root|polyfills-[a-z0-9]+\.js", re.I)),
     ("EMBER_SPA", re.compile(r"ember-application|osf-preprints|data-test-ember", re.I)),
     ("VUE_SPA", re.compile(r"data-v-[a-f0-9]{6,}|__vue__", re.I)),
-    ("REACT_SPA", re.compile(r"data-reactroot|react-dom|__REACT_DEVTOOLS", re.I)),
+    ("REACT_SPA", re.compile(r"data-reactroot|react-dom|__REACT_DEVTOOLS|__INITIAL_STATE__|data-hydrated", re.I)),
+    ("WEB_COMPONENTS", re.compile(r"customElements\.define|<[a-z]+-[a-z]+[^>]*\bshadowrootmode=", re.I)),
 )
 
 

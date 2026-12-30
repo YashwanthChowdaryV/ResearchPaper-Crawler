@@ -25,13 +25,13 @@ import httpx
 
 from app.config import settings
 from app.firebase_store import store
-from app.js_api_discovery import extract_records_from_json_payload
+from app.js_api_discovery import extract_records_from_json_payload, fetch_public_journal_api_fallback
 from app.js_article_discovery import discover_article_links_dom, discover_listing_links_dom
 from app.js_browser_engine import DEFAULT_JS_USER_AGENT, JsBrowserEngine
 from app.js_metadata_extractor import extract_js_article_metadata
 from app.js_pagination_handler import PaginationState, discover_pagination_urls_dom
 from app.js_pdf_handler import JsPdfHandler, discover_pdf_links_dom
-from app.js_profiles import profile_to_dict, resolve_js_profile
+from app.js_profiles import profile_to_dict, resolve_js_profile, resolve_profile_issn
 from app.js_site_detector import classify_site_rendering, detect_access_restriction
 from app.publisher_discovery import canonicalize_url, deduplicate_urls
 from export_clean_csv import CSV_COLUMNS
@@ -141,7 +141,10 @@ class JsRenderedCrawler:
                 return "EXTRACTION_ERROR"
             return "NO_ARTICLES_FOUND"
         has_full = any(
-            r.get("title") and r.get("authors") and (r.get("pdf_url") or r.get("emails") or r.get("pdf_verified"))
+            r.get("title") and r.get("authors") and (
+                r.get("pdf_url") or r.get("emails") or r.get("pdf_verified")
+                or r.get("source_strategy") == "EUROPE_PMC_JATS_XML"
+            )
             for r in records
         )
         if has_full:
@@ -160,6 +163,7 @@ class JsRenderedCrawler:
         download_pdfs: bool = True,
         persist_to_firestore: bool = False,
         force_browser: bool = False,
+        enable_public_api_fallback: bool = True,
     ) -> dict[str, Any]:
         assert self.client is not None and self.browser_engine is not None, "Use JsRenderedCrawler as an async context manager."
         profile = resolve_js_profile(start_url)
@@ -284,10 +288,36 @@ class JsRenderedCrawler:
             return self._build_response(start_url, final_url, profile, None, query_mode, diagnostics, [])
 
         restriction = detect_access_restriction(http_status, http_html)
-        if restriction:
+        if restriction or profile.architecture == "WK_MARKETING_SHELL":
             diagnostics["access_restricted"] = True
-            diagnostics["failure_category"] = restriction
+            diagnostics["failure_category"] = restriction or "EMPTY_MARKETING_SHELL_WK"
             det = classify_site_rendering(http_status, http_html)
+            det["direct_access_status"] = "BLOCKED_OR_RESTRICTED"
+            if enable_public_api_fallback and profile.public_fallback_source == "epmc_crossref":
+                issn = resolve_profile_issn(start_url, profile)
+                if issn:
+                    try:
+                        fb = await asyncio.to_thread(fetch_public_journal_api_fallback, issn, kw_clean, max_articles, True)
+                        fb_recs = fb.get("records") or []
+                        if fb_recs:
+                            diagnostics["access_restricted"] = False
+                            diagnostics["articles_discovered"] = fb.get("hit_count", len(fb_recs))
+                            diagnostics["valid_titles"] = sum(1 for r in fb_recs if r.get("title"))
+                            diagnostics["valid_authors"] = sum(len(r.get("authors") or []) for r in fb_recs)
+                            diagnostics["emails_found"] = sum(len(r.get("emails") or []) for r in fb_recs)
+                            diagnostics["emails_matched"] = sum(
+                                1 for r in fb_recs for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
+                            )
+                            det["classification"] = "PUBLIC_API_AVAILABLE"
+                            det["fallback_mode"] = fb.get("mode")
+                            det["issn"] = issn
+                            fb_qmode = "keyword_search" if (kw_clean and fb.get("mode") == "europe_pmc") else "archive_or_listing"
+                            if persist_to_firestore:
+                                for r in fb_recs:
+                                    self._persist_record(r, None, kw_clean, diagnostics)
+                            return self._build_response(start_url, final_url, profile, det, fb_qmode, diagnostics, fb_recs)
+                    except Exception as exc:
+                        diagnostics["errors"].append({"phase": "public_api_fallback", "url": start_url, "error": f"{type(exc).__name__}: {str(exc)[:180]}"})
             return self._build_response(start_url, final_url, profile, det, query_mode, diagnostics, [])
 
         # Step 2: Decide whether Playwright rendering is needed.

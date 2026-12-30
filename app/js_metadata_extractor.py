@@ -37,6 +37,12 @@ def extract_js_article_metadata(
 
     html_title = hm.get("title")
     pdf_title = pm.get("title")
+    # Guard against truncated PDF fragments (e.g. "and Outcomes Research") beating a full HTML citation_title.
+    if html_title and not is_bad_title(html_title) and pdf_title:
+        if len(pdf_title.split()) <= 4 and len(html_title.split()) >= 6:
+            pdf_title = None
+        elif pdf_title[:1].islower():
+            pdf_title = None
     title, title_source, _ = select_best_title(
         html_title=html_title if (html_title and not is_bad_title(html_title)) else None,
         html_source=hm.get("title_source") or "JS_HTML_METADATA",

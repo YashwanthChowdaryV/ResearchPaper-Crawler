@@ -27,6 +27,8 @@ class JsSiteProfile:
     max_scrolls: int = 3
     search_url_template: str | None = None
     public_search_api_template: str | None = None
+    public_fallback_source: str | None = None  # "epmc_crossref"
+    issn_map: dict[str, str] = field(default_factory=dict)  # path token -> official ISSN
     prefer_json_api: bool = False
     existing_engine_hint: str | None = None
     notes: str = ""
@@ -155,6 +157,126 @@ JS_PROFILES: dict[str, JsSiteProfile] = {
         pdf_link_patterns=(r"/articles/view/\d+/files/pdf", r"/articles/view/\d+/pdf"),
         notes="Initial HTML returns 109 article links; JS enhances interactive widgets/search.",
     ),
+    # ------------------------------------------------------------------
+    # International medical publishing families (Cloudflare/CloudFront/WK)
+    # Strictly zero bypass: official Crossref + Europe PMC OA fallback
+    # ------------------------------------------------------------------
+    "lww_wolters_kluwer": JsSiteProfile(
+        profile_id="lww_wolters_kluwer",
+        display_name="Lippincott / Wolters Kluwer Journals",
+        domain_patterns=(r"(?:^|\.)journals\.lww\.com$",),
+        architecture="WK_LWW_CLOUDFLARE",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/fulltext/\d{4}/\d+/", r"/abstract/\d{4}/\d+/"),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "anesthesiology": "0003-3022",
+            "greenjournal": "0029-7844",
+            "annalsofsurgery": "0003-4932",
+            "spinejournal": "0362-2436",
+            "plasreconsurg": "0032-1052",
+            "clinorthop": "0009-921X",
+            "jbjsjournal": "0021-9355",
+        },
+        existing_engine_hint="api_index:crossref / api_index:europepmc",
+        notes="Cloudflare 403 on direct frontend; falls back to official Europe PMC OA JATS XML / Crossref Works API by ISSN.",
+    ),
+    "aha_journals": JsSiteProfile(
+        profile_id="aha_journals",
+        display_name="American Heart Association Journals (Atypon)",
+        domain_patterns=(r"(?:^|\.)ahajournals\.org$",),
+        architecture="ATYPON_LITERATUM_CLOUDFLARE",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/doi/(?:full|abs)/10\.1161/",),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "/circ": "0009-7322",
+            "/str": "0039-2499",
+            "/res": "0009-7330",
+            "/hyp": "0194-911X",
+        },
+        existing_engine_hint="api_index:crossref / api_index:europepmc",
+        notes="Cloudflare 403 on Atypon Literatum frontend; falls back to official Europe PMC OA / Crossref Works API by ISSN.",
+    ),
+    "asco_pubs": JsSiteProfile(
+        profile_id="asco_pubs",
+        display_name="ASCO Publications (Atypon)",
+        domain_patterns=(r"(?:^|\.)ascopubs\.org$",),
+        architecture="ATYPON_LITERATUM_CLOUDFLARE",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/doi/(?:full|abs)/10\.1200/",),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "/jco": "0732-183X",
+            "/op": "2688-1527",
+            "/go": "2687-8941",
+        },
+        existing_engine_hint="api_index:crossref / api_index:europepmc",
+        notes="Cloudflare 403 on Atypon frontend; falls back to official Europe PMC OA / Crossref Works API by ISSN.",
+    ),
+    "jns_publishing": JsSiteProfile(
+        profile_id="jns_publishing",
+        display_name="Journal of Neurosurgery Publishing",
+        domain_patterns=(r"(?:^|\.)thejns\.org$",),
+        architecture="CUSTOM_CLOUDFRONT",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/view/journals/[^/]+/[^/]+/[^/]+/article-",),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "thejns.org": "0022-3085",
+        },
+        existing_engine_hint="publisher:generic / api_index:crossref",
+        notes="CloudFront 403 on direct frontend; falls back to official Europe PMC OA / Crossref Works API by ISSN.",
+    ),
+    "jbjs_wk": JsSiteProfile(
+        profile_id="jbjs_wk",
+        display_name="Journal of Bone & Joint Surgery (Wolters Kluwer)",
+        domain_patterns=(r"(?:^|\.)jbjs\.org$",),
+        architecture="WK_MARKETING_SHELL",
+        classification="BLOCKED_OR_RESTRICTED",
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "jbjs.org": "0021-9355",
+        },
+        existing_engine_hint="api_index:crossref / api_index:europepmc",
+        notes="Empty-body WK/SSO marketing shell (full articles hosted on Cloudflare-gated journals.lww.com); uses official public APIs.",
+    ),
+    "sage_journals": JsSiteProfile(
+        profile_id="sage_journals",
+        display_name="SAGE Journals (Atypon)",
+        domain_patterns=(r"(?:^|\.)journals\.sagepub\.com$",),
+        architecture="ATYPON_LITERATUM_CLOUDFLARE",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/doi/(?:full|abs)/10\.1177/",),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "/smo": "2050-3121",
+            "/imr": "0300-0605",
+            "/tan": "1756-2856",
+            "/tam": "1758-8340",
+        },
+        existing_engine_hint="api_index:europepmc / api_index:crossref",
+        notes="Cloudflare 403 on Atypon frontend; OA SAGE journals have rich Europe PMC JATS XML (incl. author emails).",
+    ),
+    "wiley_onlinelibrary": JsSiteProfile(
+        profile_id="wiley_onlinelibrary",
+        display_name="Wiley Online Library (Atypon)",
+        domain_patterns=(r"(?:^|\.)onlinelibrary\.wiley\.com$",),
+        architecture="ATYPON_LITERATUM_CLOUDFLARE",
+        classification="BLOCKED_OR_RESTRICTED",
+        article_link_patterns=(r"/doi/(?:full|abs|epdf)/10\.1002/",),
+        public_fallback_source="epmc_crossref",
+        issn_map={
+            "15525279": "1552-5260",
+            "14681331": "1351-5101",
+            "21901511": "2190-5991",
+            "13652222": "0954-7894",
+            "13652710": "0269-4727",
+            "10969071": "0146-6615",
+        },
+        existing_engine_hint="api_index:europepmc / api_index:crossref",
+        notes="Cloudflare 403 on Atypon frontend; falls back to official Europe PMC OA JATS XML / Crossref Works API by ISSN.",
+    ),
     "generic_js": JsSiteProfile(
         profile_id="generic_js",
         display_name="Generic JS-Rendered Academic Site",
@@ -191,6 +313,18 @@ def resolve_js_profile(url: str) -> JsSiteProfile:
     return JS_PROFILES["generic_js"]
 
 
+def resolve_profile_issn(url: str, profile: JsSiteProfile | None = None) -> str | None:
+    """Resolve official journal ISSN from a profile's ``issn_map`` for public API fallback."""
+    prof = profile or resolve_js_profile(url)
+    if not prof.issn_map:
+        return None
+    low_url = (url or "").lower()
+    for token, issn in prof.issn_map.items():
+        if token.lower() in low_url:
+            return issn
+    return None
+
+
 def profile_to_dict(profile: JsSiteProfile) -> dict[str, Any]:
     return {
         "profile_id": profile.profile_id,
@@ -198,5 +332,6 @@ def profile_to_dict(profile: JsSiteProfile) -> dict[str, Any]:
         "architecture": profile.architecture,
         "classification": profile.classification,
         "prefer_json_api": profile.prefer_json_api,
+        "public_fallback_source": profile.public_fallback_source,
         "existing_engine_hint": profile.existing_engine_hint,
     }
