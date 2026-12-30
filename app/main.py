@@ -12,6 +12,7 @@ from app.schemas import (
     CrawlRequest,
     CustomArchiveCrawlRequest,
     HealthResponse,
+    JavaScriptCrawlRequest,
     MedicalRepositoryCrawlRequest,
     PublisherCrawlRequest,
 )
@@ -535,4 +536,90 @@ def crawl_api_index(request: ApiIndexCrawlRequest):
         raise HTTPException(
             status_code=500,
             detail=f"Could not launch api_index worker: {type(exc).__name__}: {exc}",
+        )
+
+
+@app.post("/api/v1/crawl/javascript")
+def crawl_javascript(request: JavaScriptCrawlRequest):
+    """Launch a Pattern 6 JavaScript-rendered academic crawl in the independent Windows worker."""
+    job_id = str(uuid.uuid4())
+    target_url = str(request.url)
+    keyword = (request.keyword or "").strip()
+    max_pages = request.max_pages or 2
+    max_articles = request.max_articles or 5
+
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOG_DIR / f"job_{job_id}.log"
+
+    job = {
+        "job_id": job_id,
+        "engine": "javascript",
+        "platform": "javascript",
+        "status": "QUEUED",
+        "journal_url": target_url,
+        "keyword": keyword,
+        "max_pages": max_pages,
+        "max_pdfs": max_articles,
+        "download_pdfs": bool(request.download_pdfs),
+        "persist_to_firestore": bool(request.persist_to_firestore),
+        "worker_log": str(log_path),
+        "created_at": utcnow(),
+    }
+
+    try:
+        store.save_job(job)
+
+        command = [
+            sys.executable,
+            "-m",
+            "app.worker",
+            "--engine", "javascript",
+            "--job-id", job_id,
+            "--journal-url", target_url,
+            "--keyword", keyword,
+            "--max-pages", str(max_pages),
+            "--max-pdfs", str(max_articles),
+        ]
+        if not request.download_pdfs:
+            command.append("--no-download-pdfs")
+        if not request.persist_to_firestore:
+            command.append("--dry-run")
+
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        with open(log_path, "a", encoding="utf-8") as log_file:
+            process = subprocess.Popen(
+                command,
+                cwd=str(BASE_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=creation_flags,
+                close_fds=True,
+            )
+
+        return {
+            "job_id": job_id,
+            "engine": "javascript",
+            "platform": "javascript",
+            "status": "QUEUED",
+            "worker_pid": process.pid,
+            "message": "JavaScript-rendered crawl started in an independent worker process.",
+        }
+    except Exception as exc:
+        try:
+            current_job = store.get_job(job_id)
+            if current_job:
+                current_job.update({
+                    "status": "FAILED",
+                    "engine": "javascript",
+                    "completed_at": utcnow(),
+                    "failure_category": "SUBPROCESS_LAUNCH_ERROR",
+                    "error": f"{type(exc).__name__}: {exc}"[:1000],
+                })
+                store.save_job(current_job)
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not launch javascript worker: {type(exc).__name__}: {exc}",
         )
