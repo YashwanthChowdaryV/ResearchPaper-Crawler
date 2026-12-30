@@ -251,6 +251,55 @@ async def run_job(args):
             )
             return
 
+        if engine == "javascript":
+            from app.js_crawler import JsRenderedCrawler
+
+            persist_to_firestore = not bool(getattr(args, "dry_run", False))
+            download_pdfs = not bool(getattr(args, "no_download_pdfs", False))
+
+            async with JsRenderedCrawler() as js_crawler:
+                result = await js_crawler.crawl(
+                    start_url=args.journal_url,
+                    keyword=args.keyword,
+                    job_id=job_id,
+                    max_pages=args.max_pages,
+                    max_articles=args.max_pdfs,
+                    download_pdfs=download_pdfs,
+                    persist_to_firestore=persist_to_firestore,
+                )
+
+            diag = result.get("diagnostics") or {}
+            persist_job_update(job_id, {
+                "status": "COMPLETED",
+                "degraded": result.get("support_status") in ("TIMEOUT", "BLOCKED_OR_RESTRICTED", "EXTRACTION_ERROR"),
+                "engine": "javascript",
+                "platform": "javascript",
+                "profile_used": result.get("profile_used"),
+                "site_classification": (result.get("site_detection") or {}).get("classification"),
+                "query_mode": result.get("query_mode"),
+                "support_status": result.get("support_status"),
+                "completed_at": utcnow(),
+                "discovered_article_count": result.get("discovered_article_count", 0),
+                "matching_pdf_count": result.get("record_count", 0),
+                "pdf_downloaded_count": diag.get("pdf_downloaded", 0),
+                "valid_titles_count": diag.get("valid_titles", 0),
+                "valid_authors_count": diag.get("valid_authors", 0),
+                "emails_found_count": diag.get("emails_found", 0),
+                "emails_matched_count": diag.get("emails_matched", 0),
+                "firebase_saved_count": diag.get("firebase_saved", 0),
+                "failure_category": diag.get("failure_category"),
+                "error_count": len(diag.get("errors") or []),
+            })
+
+            print(
+                f"[WORKER] Completed javascript {job_id}: "
+                f"profile={result.get('profile_used')}, "
+                f"{result.get('record_count', 0)} records, "
+                f"status={result.get('support_status')}",
+                flush=True,
+            )
+            return
+
         async with OJSCrawler() as crawler:
             result = await crawler.crawl(
                 journal_url=args.journal_url,
@@ -332,7 +381,7 @@ def main():
     parser.add_argument("--max-pdfs", type=int, required=True)
     parser.add_argument("--force-reprocess", action="store_true", default=False)
     parser.add_argument("--skip-existing", action="store_true", default=False)
-    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive", "medical_repository", "api_index"], default="ojs")
+    parser.add_argument("--engine", choices=["ojs", "publisher", "custom_archive", "medical_repository", "api_index", "javascript"], default="ojs")
     parser.add_argument("--subject", default=None)
     parser.add_argument("--date-from", default=None)
     parser.add_argument("--date-to", default=None)
