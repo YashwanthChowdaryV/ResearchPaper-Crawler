@@ -59,18 +59,34 @@ CSV_COLUMNS = [
 
 
 def _fetch_all(collection: str) -> list[dict[str, Any]]:
+    import time as _time
+
     docs: list[dict[str, Any]] = []
     token: str | None = None
+    retryable = {429, 500, 502, 503, 504}
+    getter = store.session.get if getattr(store, "session", None) is not None else requests.get
     while True:
         params: dict[str, Any] = {"pageSize": 300}
         if token:
             params["pageToken"] = token
-        resp = requests.get(
-            f"{store.base_url}/{collection}",
-            headers=store._headers(),
-            params=params,
-            timeout=30,
-        )
+        resp = None
+        for attempt in range(3):
+            try:
+                resp = getter(
+                    f"{store.base_url}/{collection}",
+                    headers=store._headers(),
+                    params=params,
+                    timeout=30,
+                )
+                if resp.status_code in retryable and attempt < 2:
+                    _time.sleep(2 ** attempt)
+                    continue
+                break
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                if attempt >= 2:
+                    raise
+                _time.sleep(2 ** attempt)
+        assert resp is not None
         resp.raise_for_status()
         payload = resp.json()
         for doc in payload.get("documents", []):

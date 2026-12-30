@@ -403,6 +403,54 @@ async def _test_18_malformed_json_dspace_mimetype_and_efetch_jats_fallback():
             assert rec["authors"][0]["email"] == "alice.smith@example.edu"
 
 
+async def _test_19_zenodo_test_filter_and_worker_degraded_flag():
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"hits": {"total": 2, "hits": [
+            {"id": 1, "metadata": {"title": "Contributor Test", "creators": [{"name": "Diabetes Prueba"}]}},
+            {"id": 2, "metadata": {"title": "Type 2 Diabetes Biomarkers Cohort", "creators": [{"name": "Marie Curie"}]}},
+        ]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+        res = await discover_via_api(c, "https://zenodo.org/", "diabetes", max_results=1)
+        assert res["status"] == "OK"
+        assert len(res["records"]) == 1
+        assert res["records"][0]["title"] == "Type 2 Diabetes Biomarkers Cohort"
+
+    # M7: worker flags degraded=True and failure_category when api_index returns HTTP_503.
+    import types
+    from unittest.mock import AsyncMock, patch
+    from app import worker
+
+    jobs = {"j-503": {"job_id": "j-503", "status": "QUEUED"}}
+    fake_res = {
+        "source_id": "europepmc",
+        "display_name": "Europe PMC",
+        "support_class": "FULL_TEXT_XML",
+        "adapter_used": "europepmc",
+        "status": "HTTP_503",
+        "error": "HTTP 503",
+        "total_available": 0,
+        "record_count": 0,
+        "records": [],
+        "diagnostics": {},
+    }
+    fake_crawler = AsyncMock()
+    fake_crawler.__aenter__.return_value = fake_crawler
+    fake_crawler.__aexit__.return_value = False
+    fake_crawler.crawl.return_value = fake_res
+    args = types.SimpleNamespace(
+        job_id="j-503", engine="api_index", journal_url="https://europepmc.org/",
+        keyword="diabetes", max_pages=1, max_pdfs=3, dry_run=True, no_download_pdfs=True,
+    )
+    with patch("app.worker.store.get_job", side_effect=lambda jid: dict(jobs[jid])), \
+         patch("app.worker.store.save_job", side_effect=lambda j: jobs.__setitem__(j["job_id"], dict(j))), \
+         patch("app.api_index_crawler.ApiIndexCrawler", return_value=fake_crawler):
+        await worker.run_job(args)
+    assert jobs["j-503"]["status"] == "COMPLETED"
+    assert jobs["j-503"]["degraded"] is True
+    assert jobs["j-503"]["failure_category"] == "HTTP_503"
+
+
 def main():
     sync_tests = [
         test_01_domain_id_and_02_adapter_selection_and_20_exclusions_21_unsupported,
@@ -419,7 +467,9 @@ def main():
     print("PASS: test_03_04_05_pagination_json_and_19_rate_limit")
     asyncio.run(_test_18_malformed_json_dspace_mimetype_and_efetch_jats_fallback())
     print("PASS: test_18_malformed_json_dspace_mimetype_and_efetch_jats_fallback")
-    print(f"\nALL {len(sync_tests) + 2}/{len(sync_tests) + 2} API-INDEX ENGINE TESTS PASSED")
+    asyncio.run(_test_19_zenodo_test_filter_and_worker_degraded_flag())
+    print("PASS: test_19_zenodo_test_filter_and_worker_degraded_flag")
+    print(f"\nALL {len(sync_tests) + 3}/{len(sync_tests) + 3} API-INDEX ENGINE TESTS PASSED")
 
 
 if __name__ == "__main__":

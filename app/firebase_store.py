@@ -182,15 +182,31 @@ class FirebaseStore:
     def get_document(self, collection: str, document_id: str):
         self.initialize()
         url = f"{self.base_url}/{collection}/{document_id}"
-        response = self.session.get(url, headers=self._headers(), timeout=30)
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        fields = response.json().get("fields", {})
-        return {
-            key: self._decode_firestore_value(value)
-            for key, value in fields.items()
-        }
+        retryable_statuses = {429, 500, 502, 503, 504}
+        auth_refreshed = False
+        for attempt in range(3):
+            try:
+                response = self.session.get(url, headers=self._headers(), timeout=30)
+                if response.status_code == 404:
+                    return None
+                if response.status_code == 401 and not auth_refreshed:
+                    self.credentials.refresh(Request())
+                    auth_refreshed = True
+                    continue
+                if response.status_code in retryable_statuses and attempt < 2:
+                    time.sleep(2 ** attempt)
+                    continue
+                response.raise_for_status()
+                fields = response.json().get("fields", {})
+                return {
+                    key: self._decode_firestore_value(value)
+                    for key, value in fields.items()
+                }
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                if attempt >= 2:
+                    raise
+                time.sleep(2 ** attempt)
+        return None
 
     def find_article_by_doi(self, doi: str | None) -> dict[str, Any] | None:
         """Read-only lookup for an existing article matching a normalized DOI.
