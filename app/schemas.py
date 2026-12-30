@@ -67,3 +67,12 @@ class ApiIndexCrawlRequest(BaseModel):
     keyword: str = Field(min_length=1, max_length=200)
     max_results: int | None = Field(default=5, ge=1, le=200)
     persist_to_firestore: bool = False
+
+
+class JavaScriptCrawlRequest(BaseModel):
+    url: HttpUrl
+    keyword: str = Field(default="", max_length=200)
+    max_pages: int | None = Field(default=2, ge=1, le=100)
+    max_articles: int | None = Field(default=5, ge=1, le=200)
+    download_pdfs: bool = True
+    persist_to_firestore: bool = False

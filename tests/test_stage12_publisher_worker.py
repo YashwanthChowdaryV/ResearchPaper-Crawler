@@ -285,7 +285,7 @@ def test_real_worker_cli_flags():
         timeout=20,
     )
     assert proc.returncode == 0, proc.stderr
-    for flag in ("--engine", "{ojs,publisher,custom_archive,medical_repository,api_index}", "--no-download-pdfs", "--no-public-api-fallback", "--dry-run"):
+    for flag in ("--engine", "{ojs,publisher,custom_archive,medical_repository,api_index,javascript}", "--no-download-pdfs", "--no-public-api-fallback", "--dry-run"):
         assert flag in proc.stdout, f"Missing {flag} in worker --help:\n{proc.stdout}"
 
 
