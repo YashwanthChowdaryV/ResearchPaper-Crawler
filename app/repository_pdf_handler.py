@@ -203,6 +203,19 @@ class RepositoryPdfHandler:
 
         if extract_text_meta:
             try:
+                import fitz
+
+                with fitz.open(out_path) as doc:
+                    page_count = len(doc)
+                base_result["page_count"] = page_count
+                base_result["pdf_structure_valid"] = page_count > 0
+                if page_count <= 0:
+                    base_result["failure_reason"] = "PDF_EMPTY_PAGE_TREE"
+            except Exception as exc:
+                base_result["page_count"] = 0
+                base_result["pdf_structure_valid"] = False
+                base_result["failure_reason"] = f"PDF_CORRUPT_STRUCTURE:{type(exc).__name__}"
+            try:
                 base_result["pdf_metadata"] = extract_pdf_metadata(out_path, pdf_url=base_result["resolved_url"])
             except Exception as exc:
                 base_result["pdf_metadata_error"] = f"{type(exc).__name__}: {exc}"

@@ -141,6 +141,20 @@ def classify_failure(
     return "UNKNOWN_ERROR"
 
 
+_SOFT_404_TITLE_RE = re.compile(
+    r"<title[^>]*>\s*(?:404(?:\s*[-–—:|]\s*|\s+)(?:not\s+found|page\s+not\s+found|error)|"
+    r"page\s+not\s+found|file\s+not\s+found|error\s+404)\s*</title>",
+    re.I,
+)
+
+
+def detect_soft_404(html_or_text: str | None) -> bool:
+    """Return True when an HTTP 200 page is actually a soft-404 error page."""
+    if not html_or_text:
+        return False
+    return bool(_SOFT_404_TITLE_RE.search(html_or_text[:10000]))
+
+
 def _retry_after_seconds(response: httpx.Response, default_wait: float) -> float:
     raw = (response.headers.get("retry-after") or "").strip()
     if raw.isdigit():
@@ -290,6 +304,11 @@ class OJSCrawler:
             raise JournalAccessBlocked(
                 f"Anti-bot challenge detected ({challenge}); access not bypassed: {url}",
                 category="ANTI_BOT_CHALLENGE",
+            )
+        if detect_soft_404(html_text):
+            raise JournalAccessBlocked(
+                f"Soft-404 error page returned with HTTP 200: {url}",
+                category="SOFT_404_OR_BOT_GATE",
             )
         return str(response.url), BeautifulSoup(html_text, "lxml"), response
 
@@ -487,85 +506,85 @@ class OJSCrawler:
         try:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(headless=True)
-                page = await browser.new_page(user_agent=settings.user_agent)
-                await page.goto(start_url, wait_until="domcontentloaded", timeout=self.timeout * 1000)
+                try:
+                    page = await browser.new_page(user_agent=settings.user_agent)
+                    await page.goto(start_url, wait_until="domcontentloaded", timeout=self.timeout * 1000)
 
-                # First inspect current page, then try likely search toggles/navigation links.
-                input_selectors = [
-                    'input[type="search"]',
-                    'input[name*="search" i]',
-                    'input[name*="query" i]',
-                    'input[name*="keyword" i]',
-                    'input[placeholder*="search" i]',
-                    'input[aria-label*="search" i]',
-                    'input[type="text"]',
-                ]
+                    # First inspect current page, then try likely search toggles/navigation links.
+                    input_selectors = [
+                        'input[type="search"]',
+                        'input[name*="search" i]',
+                        'input[name*="query" i]',
+                        'input[name*="keyword" i]',
+                        'input[placeholder*="search" i]',
+                        'input[aria-label*="search" i]',
+                        'input[type="text"]',
+                    ]
 
-                async def locate_input():
-                    for selector in input_selectors:
-                        locator = page.locator(selector)
-                        count = await locator.count()
-                        for index in range(min(count, 20)):
-                            candidate = locator.nth(index)
+                    async def locate_input():
+                        for selector in input_selectors:
+                            locator = page.locator(selector)
+                            count = await locator.count()
+                            for index in range(min(count, 20)):
+                                candidate = locator.nth(index)
+                                try:
+                                    if await candidate.is_visible():
+                                        return candidate
+                                except Exception:
+                                    continue
+                        return None
+
+                    search_input = await locate_input()
+                    if search_input is None:
+                        toggles = page.locator(
+                            'button[aria-label*="search" i], a[aria-label*="search" i], '
+                            'button[title*="search" i], a[title*="search" i], '
+                            'button:has-text("Search"), a:has-text("Search")'
+                        )
+                        for i in range(min(await toggles.count(), 12)):
                             try:
-                                if await candidate.is_visible():
-                                    return candidate
-                            except Exception:
-                                continue
-                    return None
-
-                search_input = await locate_input()
-                if search_input is None:
-                    toggles = page.locator(
-                        'button[aria-label*="search" i], a[aria-label*="search" i], '
-                        'button[title*="search" i], a[title*="search" i], '
-                        'button:has-text("Search"), a:has-text("Search")'
-                    )
-                    for i in range(min(await toggles.count(), 12)):
-                        try:
-                            await toggles.nth(i).click(timeout=1500)
-                            await page.wait_for_timeout(400)
-                            search_input = await locate_input()
-                            if search_input is not None:
-                                break
-                        except Exception:
-                            continue
-
-                # If no search box is exposed on the supplied page, follow a same-site search link.
-                if search_input is None:
-                    links = page.locator('a[href*="search" i]')
-                    for i in range(min(await links.count(), 8)):
-                        try:
-                            href = await links.nth(i).get_attribute("href")
-                            if href:
-                                await page.goto(urljoin(page.url, href), wait_until="domcontentloaded",
-                                                timeout=self.timeout * 1000)
+                                await toggles.nth(i).click(timeout=1500)
+                                await page.wait_for_timeout(400)
                                 search_input = await locate_input()
                                 if search_input is not None:
                                     break
-                        except Exception:
-                            continue
+                            except Exception:
+                                continue
 
-                if search_input is None:
+                    # If no search box is exposed on the supplied page, follow a same-site search link.
+                    if search_input is None:
+                        links = page.locator('a[href*="search" i]')
+                        for i in range(min(await links.count(), 8)):
+                            try:
+                                href = await links.nth(i).get_attribute("href")
+                                if href:
+                                    await page.goto(urljoin(page.url, href), wait_until="domcontentloaded",
+                                                    timeout=self.timeout * 1000)
+                                    search_input = await locate_input()
+                                    if search_input is not None:
+                                        break
+                            except Exception:
+                                continue
+
+                    if search_input is None:
+                        return None
+
+                    await search_input.fill(keyword)
+                    # Prefer a form submit control; otherwise press Enter.
+                    form = search_input.locator("xpath=ancestor::form[1]")
+                    submitted = False
+                    if await form.count():
+                        buttons = form.locator('button[type="submit"], input[type="submit"]')
+                        if await buttons.count():
+                            await buttons.first.click()
+                            submitted = True
+                    if not submitted:
+                        await search_input.press("Enter")
+                    await page.wait_for_load_state("domcontentloaded", timeout=self.timeout * 1000)
+                    await page.wait_for_timeout(700)
+                    return {"url": page.url, "html": await page.content()}
+                finally:
                     await browser.close()
-                    return None
-
-                await search_input.fill(keyword)
-                # Prefer a form submit control; otherwise press Enter.
-                form = search_input.locator("xpath=ancestor::form[1]")
-                submitted = False
-                if await form.count():
-                    buttons = form.locator('button[type="submit"], input[type="submit"]')
-                    if await buttons.count():
-                        await buttons.first.click()
-                        submitted = True
-                if not submitted:
-                    await search_input.press("Enter")
-                await page.wait_for_load_state("domcontentloaded", timeout=self.timeout * 1000)
-                await page.wait_for_timeout(700)
-                result = {"url": page.url, "html": await page.content()}
-                await browser.close()
-                return result
         except Exception:
             return None
 

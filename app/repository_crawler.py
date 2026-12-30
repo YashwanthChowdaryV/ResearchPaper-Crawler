@@ -195,13 +195,24 @@ class MedicalRepositoryCrawler:
                 self._persist_record(rec, keyword, diagnostics)
 
         support_status = _classify_site_support(deduped, diagnostics["failure_category"])
+        email_source_obs = None
+        for r in deduped:
+            if not r.get("emails"):
+                continue
+            fs = r.get("field_sources") or {}
+            email_source_obs = (
+                fs.get("emails")
+                or ("JATS_XML" if r.get("extraction_status") == "FULL_JATS_XML" else None)
+                or ("PDF_CONTEXT" if (r.get("pdf_info") or {}).get("pdf_signature_valid") else "METADATA")
+            )
+            break
         try:
             default_repository_profile_store.record_observation(
                 url=spec.canonical_url,
                 platform=spec.category,
                 title_source=(deduped[0].get("field_sources") or {}).get("title") if deduped else None,
                 author_source=(deduped[0].get("field_sources") or {}).get("authors") if deduped else None,
-                email_source="JATS_XML" if any(r.get("emails") for r in deduped) else None,
+                email_source=email_source_obs,
                 archive_pattern=strategy_used,
                 succeeded=bool(deduped),
                 failure_category=diagnostics["failure_category"],

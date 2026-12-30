@@ -201,7 +201,8 @@ def fetch_europe_pmc_articles(
     query: str,
     max_results: int = 3,
     fetch_jats: bool = True,
-    timeout: float = 30.0,
+    timeout: float = 15.0,
+    xml_timeout: float = 12.0,
 ) -> dict[str, Any]:
     """Query Europe PMC open REST API and parse fullTextXML for OA PMCIDs."""
     with httpx.Client(headers=PUBLIC_API_HEADERS, follow_redirects=True, timeout=timeout) as client:
@@ -233,7 +234,10 @@ def fetch_europe_pmc_articles(
             parsed_rec: dict[str, Any] | None = None
             if fetch_jats and pmcid and is_oa:
                 try:
-                    xr = client.get(f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML")
+                    xr = client.get(
+                        f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML",
+                        timeout=xml_timeout,
+                    )
                 except httpx.HTTPError:
                     xr = None
                 if xr is not None and xr.status_code == 200 and "<article" in (xr.text or "")[:1000]:
@@ -289,6 +293,19 @@ def fetch_europe_pmc_articles(
 # 4. Official Crossref Works API — metadata-only fallback for gated sites
 # ---------------------------------------------------------------------
 
+_FRONT_MATTER_TITLE_RE = re.compile(
+    r"(?i)(?:^\s*(?:meeting\s+calendar|front\s*matter|back\s*matter|issue\s+information|"
+    r"masthead|table\s+of\s+contents|editorial\s+board|index\s+to\s+volume|forthcoming\s+events)\b|"
+    r"\bcover\s+and\s+(?:front|back)\s+matter\b)"
+)
+
+
+def _is_front_matter_title(title: str | None) -> bool:
+    if not title:
+        return True
+    return bool(is_bad_title(title) or _FRONT_MATTER_TITLE_RE.search(title))
+
+
 def fetch_crossref_journal_works(
     issn: str | None = None,
     prefix: str | None = None,
@@ -297,15 +314,16 @@ def fetch_crossref_journal_works(
     timeout: float = 25.0,
 ) -> dict[str, Any]:
     """Query Crossref Works API for honest ``METADATA_ONLY`` discovery/metadata."""
+    fetch_rows = max(max_results, max_results + 5)
     if issn:
         url = f"https://api.crossref.org/journals/{issn}/works"
-        params: dict[str, Any] = {"rows": max_results}
+        params: dict[str, Any] = {"rows": fetch_rows}
     elif prefix:
         url = "https://api.crossref.org/works"
-        params = {"filter": f"prefix:{prefix},type:journal-article", "rows": max_results}
+        params = {"filter": f"prefix:{prefix},type:journal-article", "rows": fetch_rows}
     elif query_title:
         url = "https://api.crossref.org/works"
-        params = {"query.container-title": query_title, "rows": max_results}
+        params = {"query.container-title": query_title, "rows": fetch_rows}
     else:
         return {"status": None, "total_results": 0, "records": []}
 
@@ -320,7 +338,8 @@ def fetch_crossref_journal_works(
         total = int(msg.get("total-results") or 0)
         items = msg.get("items") or []
 
-        records: list[dict[str, Any]] = []
+        all_records: list[dict[str, Any]] = []
+        filtered_records: list[dict[str, Any]] = []
         for item in items:
             raw_title = item.get("title") or []
             title = clean_display_text(raw_title[0] if isinstance(raw_title, list) and raw_title else raw_title)
@@ -343,7 +362,7 @@ def fetch_crossref_journal_works(
                         break
                     except (TypeError, ValueError):
                         pass
-            records.append({
+            rec = {
                 "platform": "publisher",
                 "source_strategy": "CROSSREF_METADATA",
                 "article_url": item.get("URL") or (f"https://doi.org/{doi}" if doi else None),
@@ -355,5 +374,9 @@ def fetch_crossref_journal_works(
                 "emails": [],
                 "doi": doi,
                 "publication_year": year,
-            })
-        return {"status": 200, "total_results": total, "records": records}
+            }
+            all_records.append(rec)
+            if not _is_front_matter_title(title):
+                filtered_records.append(rec)
+        chosen = (filtered_records or all_records)[:max_results]
+        return {"status": 200, "total_results": total, "records": chosen}

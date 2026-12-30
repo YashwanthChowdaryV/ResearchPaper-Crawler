@@ -563,6 +563,50 @@ def test_reesme_duplicate_author_merge_preserves_credentials_and_order():
     assert merged[1]["merged_identity_confidence"] == 0.92
 
 
+def test_hardening_html_title_prefix_issue_heading_and_js_render():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from bs4 import BeautifulSoup
+    from app.author_merger import is_bad_title
+    from app.custom_archive_crawler import CustomArchiveCrawler
+    from app.html_metadata_extractor import extract_html_metadata
+
+    # M2: HTML_TITLE_TAG strips leading WordPress "Journal | » " breadcrumb prefix only.
+    soup = BeautifulSoup(
+        "<html><head><title>AJNS – African Journal of Neurological Sciences | » MYASTHENIE ET SARCOÏDOSE</title></head><body></body></html>",
+        "lxml",
+    )
+    meta = extract_html_metadata(soup, "https://ajns.paans.org/sample")
+    assert meta["fields"]["title"]["value"] == "MYASTHENIE ET SARCOÏDOSE"
+
+    # M3: Pure issue headings like "IJSP Number 8, 2026" rejected; real titles kept.
+    assert is_bad_title("IJSP Number 8, 2026") is True
+    assert is_bad_title("Issue 4 (2024)") is True
+    assert is_bad_title("Cognitive Behavioral Therapy Outcomes: Study Number 8, 2026") is False
+
+    # H5: _render_js_page uses domcontentloaded, closes browser, and records diagnostics on error.
+    async def _run():
+        crawler = CustomArchiveCrawler(timeout_seconds=5.0)
+        diag = {"errors": []}
+        fake_page = MagicMock()
+        fake_page.goto = AsyncMock(side_effect=RuntimeError("TargetClosedError"))
+        fake_browser = MagicMock()
+        fake_browser.new_page = AsyncMock(return_value=fake_page)
+        fake_browser.close = AsyncMock()
+        fake_pw = MagicMock()
+        fake_pw.chromium.launch = AsyncMock(return_value=fake_browser)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=fake_pw)
+        cm.__aexit__ = AsyncMock(return_value=False)
+        with patch("playwright.async_api.async_playwright", return_value=cm):
+            out = await crawler._render_js_page("https://najp.us/issues", diagnostics=diag)
+        assert out is None
+        assert len(diag["errors"]) == 1 and diag["errors"][0]["phase"] == "js_render"
+        fake_browser.close.assert_awaited_once()
+
+    asyncio.run(_run())
+
+
 def main():
     tests = [
         test_technology_detection_and_adapter_selection,
@@ -579,6 +623,7 @@ def main():
         test_partial_sites_adapter_refinements,
         test_four_remaining_quality_fixes,
         test_reesme_duplicate_author_merge_preserves_credentials_and_order,
+        test_hardening_html_title_prefix_issue_heading_and_js_render,
     ]
     for fn in tests:
         fn()

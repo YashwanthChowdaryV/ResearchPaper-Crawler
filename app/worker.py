@@ -214,15 +214,19 @@ async def run_job(args):
                 )
 
             diag = result.get("diagnostics") or {}
+            ext_status = result.get("status")
+            is_degraded = bool(ext_status and ext_status != "OK")
             persist_job_update(job_id, {
                 "status": "COMPLETED",
+                "degraded": is_degraded,
+                "failure_category": ext_status if is_degraded else None,
                 "engine": "api_index",
                 "platform": "api_literature_index",
                 "source_id": result.get("source_id"),
                 "display_name": result.get("display_name"),
                 "support_class": result.get("support_class"),
                 "adapter_used": result.get("adapter_used"),
-                "extraction_status": result.get("status"),
+                "extraction_status": ext_status,
                 "completed_at": utcnow(),
                 "discovered_article_count": result.get("total_available", 0),
                 "matching_pdf_count": result.get("record_count", 0),

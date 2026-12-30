@@ -103,8 +103,8 @@ def classify_failure(error: Any = None, status_code: int | None = None, html: st
 def _retry_after_seconds(resp: httpx.Response, default_wait: float) -> float:
     raw = (resp.headers.get("retry-after") or "").strip()
     if raw.isdigit():
-        return min(30.0, max(1.0, float(raw)))
-    return min(30.0, max(0.5, default_wait))
+        return min(12.0, max(1.0, float(raw)))
+    return min(12.0, max(0.5, default_wait))
 
 
 def _utcnow() -> str:
