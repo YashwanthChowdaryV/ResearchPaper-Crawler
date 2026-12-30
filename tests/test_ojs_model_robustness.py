@@ -424,6 +424,61 @@ def test_no_unnecessary_ocr_on_native_pdf():
         mock_ocr.assert_not_called()
 
 
+def test_soft_404_detection_and_retry_after_cap():
+    import asyncio
+    import httpx
+    from unittest.mock import AsyncMock
+    from app.ojs import JournalAccessBlocked, OJSCrawler, _retry_after_seconds, detect_soft_404
+
+    assert detect_soft_404("<html><head><title>404 Not Found</title></head></html>") is True
+    assert detect_soft_404("<html><head><title>Asian Journal of Medicine</title></head></html>") is False
+
+    # Retry-After remains bounded at 30.0s (preserving existing robustness contract).
+    r_big = httpx.Response(503, headers={"Retry-After": "120"})
+    assert _retry_after_seconds(r_big, 2.0) == 30.0
+
+    async def _run():
+        crawler = OJSCrawler()
+        fake_resp = httpx.Response(
+            200,
+            text="<html><head><title>404 Not Found</title></head><body>missing</body></html>",
+            request=httpx.Request("GET", "https://www.ajmrhs.com/journal"),
+        )
+        with patch.object(crawler, "get", AsyncMock(return_value=fake_resp)):
+            try:
+                await crawler.fetch_soup("https://www.ajmrhs.com/journal")
+                raise AssertionError("Expected JournalAccessBlocked for soft-404")
+            except JournalAccessBlocked as exc:
+                assert exc.category == "SOFT_404_OR_BOT_GATE"
+
+    asyncio.run(_run())
+
+
+def test_browser_search_closes_on_error():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    async def _run():
+        crawler = OJSCrawler()
+        fake_page = MagicMock()
+        fake_page.goto = AsyncMock(side_effect=RuntimeError("boom"))
+        fake_browser = MagicMock()
+        fake_browser.new_page = AsyncMock(return_value=fake_page)
+        fake_browser.close = AsyncMock()
+        fake_pw = MagicMock()
+        fake_pw.chromium.launch = AsyncMock(return_value=fake_browser)
+        cm = MagicMock()
+        cm.__aenter__ = AsyncMock(return_value=fake_pw)
+        cm.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("app.ojs.async_playwright", return_value=cm):
+            out = await crawler.browser_search("https://example.org/", "cancer")
+        assert out is None
+        fake_browser.close.assert_awaited_once()
+
+    asyncio.run(_run())
+
+
 def main():
     tests = [
         test_ojs_version_and_page_detection,
@@ -436,6 +491,8 @@ def main():
         test_shared_correspondence_and_multiple_emails,
         test_independent_confidence_scores_and_agreement,
         test_no_unnecessary_ocr_on_native_pdf,
+        test_soft_404_detection_and_retry_after_cap,
+        test_browser_search_closes_on_error,
     ]
     passed = 0
     for fn in tests:
