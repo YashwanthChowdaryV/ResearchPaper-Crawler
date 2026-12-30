@@ -56,12 +56,29 @@ async def _test_handler_dedup():
             assert r5["validated"] is False and r5["failure_reason"] == "ANTI_BOT_CHALLENGE"
 
 
+async def _test_corrupt_pdf_structure_flagged():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "application/pdf"}, content=FAKE_PDF)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rh = RepositoryPdfHandler(tmp, max_file_size_bytes=5000)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            res = await rh.download_and_validate(client, "https://example.org/corrupt.pdf", extract_text_meta=True)
+            # FAKE_PDF has valid %PDF- magic bytes but no valid page tree -> flagged cleanly without crashing.
+            assert res["pdf_signature_valid"] is True
+            assert res["pdf_structure_valid"] is False
+            assert res["page_count"] == 0
+            assert res["failure_reason"] in ("PDF_EMPTY_PAGE_TREE",) or str(res["failure_reason"]).startswith("PDF_CORRUPT_STRUCTURE:")
+
+
 def main():
     test_pdf_byte_validation()
     print("PASS: test_pdf_byte_validation")
     asyncio.run(_test_handler_dedup())
     print("PASS: test_handler_dedup_and_error_classification")
-    print("\nALL 2/2 REPOSITORY PDF HANDLER TESTS PASSED")
+    asyncio.run(_test_corrupt_pdf_structure_flagged())
+    print("PASS: test_corrupt_pdf_structure_flagged")
+    print("\nALL 3/3 REPOSITORY PDF HANDLER TESTS PASSED")
 
 
 if __name__ == "__main__":

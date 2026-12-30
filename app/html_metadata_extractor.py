@@ -672,11 +672,16 @@ def extract_html_metadata(
         ) if og_titles else (None, "", 0, None, None),
     ])
 
-    # Generic title is deliberately last. It may be the journal
-    # website title rather than the actual article title.
+    # Generic title is deliberately last. It may carry a leading journal
+    # prefix / WordPress breadcrumb (e.g., "Journal Name | » Article Title").
     if soup.title:
+        raw_html_title = clean_text(soup.title.get_text(" ", strip=True))
+        if raw_html_title and "»" in raw_html_title:
+            after_crumb = re.split(r"(?:\s*[|–—-]\s*)?»\s*", raw_html_title, maxsplit=1)[-1].strip()
+            if len(after_crumb) >= 8:
+                raw_html_title = after_crumb
         title_candidates.append((
-            clean_text(soup.title.get_text(" ", strip=True)),
+            raw_html_title,
             "HTML_TITLE_TAG",
             0.60,
             str(soup.title),

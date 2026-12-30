@@ -251,6 +251,31 @@ def test_publisher_fallback_on_redirect_503_and_no_articles_found():
     asyncio.run(_run())
 
 
+def test_crossref_filters_front_matter_and_publisher_retry_cap():
+    from app.publisher_crawler import _retry_after_seconds
+
+    assert _retry_after_seconds(httpx.Response(503, headers={"Retry-After": "60"}), 2.0) == 12.0
+
+    def fake_cr(self, url, params=None, **kw):
+        assert params["rows"] == 7  # max_results (2) + 5 headroom
+        return httpx.Response(200, json={
+            "message": {
+                "total-results": 4,
+                "items": [
+                    {"DOI": "10.1027/1016-9040/a000359", "title": ["Meeting Calendar"]},
+                    {"DOI": "10.1017/s1742646412000143", "title": ["JPI volume 8 issue 2 Cover and Front matter"]},
+                    {"DOI": "10.1027/1016-9040/a000400", "title": ["Cognitive Therapy Outcomes in Adults"], "author": [{"given": "Ada", "family": "Lovelace"}]},
+                    {"DOI": "10.1027/1016-9040/a000401", "title": ["Neural Biomarkers of Depression"], "author": [{"given": "Alan", "family": "Turing"}]},
+                ],
+            }
+        })
+
+    with patch.object(httpx.Client, "get", fake_cr):
+        res = fetch_crossref_journal_works(issn="1016-9040", max_results=2)
+    titles = [r["title"] for r in res["records"]]
+    assert titles == ["Cognitive Therapy Outcomes in Adults", "Neural Biomarkers of Depression"]
+
+
 def main():
     tests = [
         test_parse_oai_dc_xml_skips_deleted_and_preserves_order,
@@ -258,6 +283,7 @@ def main():
         test_europe_pmc_oa_jats_and_timeout_fallback,
         test_crossref_metadata_only_mock,
         test_publisher_fallback_on_redirect_503_and_no_articles_found,
+        test_crossref_filters_front_matter_and_publisher_retry_cap,
     ]
     for fn in tests:
         fn()

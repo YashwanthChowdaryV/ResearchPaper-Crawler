@@ -49,6 +49,9 @@ _ISSN_ONLY_RE = re.compile(
 _VOL_ISSUE_ONLY_RE = re.compile(
     r"(?i)^vol(?:ume|\.)?\s*(?:[ivxlcdm]+|\d+)\s*[,;/]?\s*(?:no\.?|num\.?|n[úu]m\.?|issue|broj)\s*\d+(?:\s*\(\d{4}\))?\.?$"
 )
+_ISSUE_NUMBER_YEAR_RE = re.compile(
+    r"(?i)^[a-z0-9.:\-\s]{0,20}\b(?:number|no\.?|num\.?|n[úu]m\.?|issue)\s+\d{1,4}\s*[,(-]?\s*(?:19|20)\d{2}\)?\.?$"
+)
 _HTML_ENTITY_LEFTOVER_RE = re.compile(r"(?:&(?:#\d{2,5}|#x[0-9a-f]{2,4}|[a-z]{2,8});|\s&)$", re.I)
 _NON_LATIN_SCRIPT_RE = re.compile(
     r"[\u0370-\u03FF\u0400-\u052F\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"
@@ -179,6 +182,8 @@ def is_bad_title(title: str | None) -> bool:
     if _ISSN_ONLY_RE.match(cleaned):
         return True
     if _VOL_ISSUE_ONLY_RE.match(cleaned):
+        return True
+    if _ISSUE_NUMBER_YEAR_RE.match(cleaned):
         return True
     if _HTML_ENTITY_LEFTOVER_RE.search(cleaned):
         return True

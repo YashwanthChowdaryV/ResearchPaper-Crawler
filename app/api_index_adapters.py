@@ -546,24 +546,30 @@ class ArXivAtomAdapter(BaseApiIndexAdapter):
         return {"records": records[:max_results], "total_available": len(records), "status_code": 200}
 
 
+_ZENODO_TEST_TITLE_RE = re.compile(
+    r"(?i)^(?:contributor\s+test|sandbox\s+test|test\s+(?:upload|record|deposit|submission|entry)|dummy\s+test)\b"
+)
+
+
 class ZenodoIndexAdapter(BaseApiIndexAdapter):
     name = "zenodo"
 
     async def search(self, client: httpx.AsyncClient, spec: ApiIndexSpec, keyword: str, max_results: int = 10) -> dict[str, Any]:
         records: list[dict[str, Any]] = []
+        raw_fallback: list[dict[str, Any]] = []
         page = 1
         total = 0
-        while len(records) < max_results:
-            sz = min(max_results - len(records), 25)
+        while len(records) < max_results and page <= 3:
+            sz = min(max(max_results - len(records), max_results + 5), 25)
             r = await api_request_with_retry(
                 client, "GET", spec.api_base_url, delay=spec.rate_limit_seconds,
                 params={"q": keyword, "size": sz, "page": page},
             )
             if r.status_code != 200:
-                return {"records": records, "total_available": total, "status_code": r.status_code}
+                return {"records": records or raw_fallback, "total_available": total, "status_code": r.status_code}
             z_data = _safe_json(r)
             if not isinstance(z_data, dict):
-                return {"records": records, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
+                return {"records": records or raw_fallback, "total_available": total, "status_code": 502, "partial_error": "MALFORMED_JSON"}
             hits_obj = z_data.get("hits") or {}
             total = int(hits_obj.get("total") or 0)
             hits = hits_obj.get("hits") or []
@@ -571,11 +577,15 @@ class ZenodoIndexAdapter(BaseApiIndexAdapter):
                 break
             for h in hits:
                 repo_rec = parse_zenodo_hit(h)
-                records.append(_from_repo_record(repo_rec, "zenodo", keyword, str(h.get("id") or "")))
+                rec = _from_repo_record(repo_rec, "zenodo", keyword, str(h.get("id") or ""))
+                raw_fallback.append(rec)
+                if not _ZENODO_TEST_TITLE_RE.search(rec.get("title") or ""):
+                    records.append(rec)
             page += 1
             if len(hits) < sz:
                 break
-        return {"records": records[:max_results], "total_available": total, "status_code": 200}
+        final = (records or raw_fallback)[:max_results]
+        return {"records": final, "total_available": total, "status_code": 200}
 
 
 class FigshareIndexAdapter(BaseApiIndexAdapter):

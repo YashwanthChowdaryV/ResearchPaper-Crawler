@@ -350,7 +350,7 @@ class CustomArchiveCrawler:
                 await asyncio.sleep(2 ** attempt)
         raise RuntimeError(f"Failed after retries: {url}")
 
-    async def _render_js_page(self, url: str) -> str | None:
+    async def _render_js_page(self, url: str, diagnostics: dict[str, Any] | None = None) -> str | None:
         """Render pure client-side SPAs (e.g. Scholastica/NAJP) after HTTP 200 without challenges."""
         try:
             from playwright.async_api import async_playwright
@@ -359,12 +359,18 @@ class CustomArchiveCrawler:
                 browser = await p.chromium.launch(headless=True)
                 try:
                     page = await browser.new_page(user_agent=DEFAULT_HEADERS["User-Agent"])
-                    await page.goto(url, wait_until="networkidle", timeout=int(self.timeout * 1000))
-                    await page.wait_for_timeout(1000)
+                    await page.goto(url, wait_until="domcontentloaded", timeout=int(self.timeout * 1000))
+                    await page.wait_for_timeout(1500)
                     return await page.content()
                 finally:
                     await browser.close()
-        except Exception:
+        except Exception as exc:
+            if diagnostics is not None:
+                diagnostics["errors"].append({
+                    "phase": "js_render",
+                    "url": url,
+                    "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+                })
             return None
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
@@ -434,7 +440,7 @@ class CustomArchiveCrawler:
             return self._empty_result(start_url, diagnostics, identification, adapter.name)
 
         if adapter.requires_js_rendering:
-            rendered = await self._render_js_page(home_url)
+            rendered = await self._render_js_page(home_url, diagnostics=diagnostics)
             if rendered and not detect_anti_bot_challenge(rendered):
                 home_html = rendered
                 home_soup = BeautifulSoup(home_html, "lxml")
@@ -623,7 +629,7 @@ class CustomArchiveCrawler:
                         diagnostics["failure_category"] = "ANTI_BOT_CHALLENGE"
                         break
                     if adapter.requires_js_rendering:
-                        rendered_l = await self._render_js_page(str(l_resp.url))
+                        rendered_l = await self._render_js_page(str(l_resp.url), diagnostics=diagnostics)
                         if rendered_l and not detect_anti_bot_challenge(rendered_l):
                             l_html = rendered_l
                     l_soup = BeautifulSoup(l_html, "lxml")
@@ -687,7 +693,7 @@ class CustomArchiveCrawler:
                         diagnostics["errors"].append({"phase": "article_fetch", "url": art_url, "status_code": art_resp.status_code, "failure_category": fcat})
                         continue
                     if adapter.requires_js_rendering:
-                        rendered_a = await self._render_js_page(art_final_url)
+                        rendered_a = await self._render_js_page(art_final_url, diagnostics=diagnostics)
                         if rendered_a and not detect_anti_bot_challenge(rendered_a):
                             art_html = rendered_a
                     art_soup = BeautifulSoup(art_html, "lxml")
@@ -793,7 +799,7 @@ class CustomArchiveCrawler:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
 
-                authors = list(card.get("authors") or [])
+                authors = _clean_author_records(list(card.get("authors") or []))
                 journal_domain = urlparse(pdf_url).netloc.lower().lstrip("www.") or None
                 editorial_emails = [em for em in (pdf_meta.get("editorial_emails") or [])]
                 emails: list[str] = []
