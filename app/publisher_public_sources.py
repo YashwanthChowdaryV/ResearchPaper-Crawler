@@ -74,14 +74,35 @@ def parse_oai_dc_xml(xml_text: str, max_records: int = 20) -> list[dict[str, Any
         year_m = re.search(r"\b(19|20)\d{2}\b", pub_date or "")
         year = int(year_m.group(0)) if year_m else None
 
+        parsed_authors: list[dict[str, Any]] = []
+        for idx, raw_creator in enumerate(creators):
+            # OAI-PMH Dublin Core (e.g. Via Medica) often packs "Surname, Name; Department..., Hospital..."
+            if ";" in raw_creator:
+                name_part, aff_part = raw_creator.split(";", 1)
+                name_clean = clean_display_text(name_part)
+                aff_clean = clean_display_text(aff_part)
+            else:
+                name_clean = clean_display_text(raw_creator)
+                aff_clean = None
+            if not name_clean:
+                continue
+            au_rec: dict[str, Any] = {
+                "name": name_clean,
+                "author_order": len(parsed_authors) + 1,
+                "source": "OAI_PMH_DC",
+            }
+            if aff_clean:
+                au_rec["affiliations"] = [aff_clean]
+            parsed_authors.append(au_rec)
+
         records.append({
             "platform": "publisher",
             "source_strategy": "OAI_PMH_DC",
             "article_url": article_url,
             "title": title,
             "title_source": "OAI_PMH_DC",
-            "authors": [{"name": c, "author_order": idx + 1, "source": "OAI_PMH_DC"} for idx, c in enumerate(creators)],
-            "author_source": "OAI_PMH_DC" if creators else None,
+            "authors": parsed_authors,
+            "author_source": "OAI_PMH_DC" if parsed_authors else None,
             "doi": doi,
             "abstract": descs[0] if descs else None,
             "keywords": subjects,

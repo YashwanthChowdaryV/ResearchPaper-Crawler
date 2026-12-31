@@ -241,6 +241,35 @@ class PublisherCrawler:
 
             if platform_name in _CROSSREF_FALLBACK_SPECS:
                 spec = _CROSSREF_FALLBACK_SPECS[platform_name]
+                # Prefer official ISSN-scoped Europe PMC OA + NCBI EFetch JATS XML when available
+                # because Crossref Works API never exposes author email addresses.
+                if spec.get("issn"):
+                    try:
+                        from app.js_api_discovery import fetch_public_journal_api_fallback
+
+                        epmc_fb = await asyncio.to_thread(
+                            fetch_public_journal_api_fallback,
+                            spec["issn"],
+                            keyword or "",
+                            limit,
+                            True,
+                        )
+                        epmc_recs = epmc_fb.get("records") or []
+                        if epmc_recs and epmc_fb.get("mode") == "europe_pmc":
+                            has_jats = any(r.get("source_strategy") == "EUROPE_PMC_JATS_XML" for r in epmc_recs)
+                            has_emails = any(
+                                isinstance(a, dict) and a.get("email")
+                                for r in epmc_recs for a in (r.get("authors") or [])
+                            )
+                            return self._format_fallback_result(
+                                start_url, identification, adapter_name, epmc_recs,
+                                diagnostics,
+                                "FULL_EXTRACTION" if (has_jats and has_emails) else "METADATA_ONLY",
+                                "EUROPE_PMC_JATS_XML" if has_jats else "EUROPE_PMC_METADATA",
+                                discovered_count=int(epmc_fb.get("hit_count") or len(epmc_recs)),
+                            )
+                    except Exception:
+                        pass
                 data = await asyncio.to_thread(
                     fetch_crossref_journal_works,
                     spec.get("issn"),
@@ -423,9 +452,14 @@ class PublisherCrawler:
         output_dir = Path(settings.local_data_dir) / "pdfs"
         results: list[dict[str, Any]] = []
         kw_low = (keyword or "").strip().casefold()
+        max_pdf_limit = max(0, int(max_pdfs))
+        seen_pdf_urls: set[str] = set()
+        diagnostics.setdefault("pdfs_checked_no_keyword_match", 0)
 
         for art_url in article_urls:
-            if len(results) >= max(0, int(max_pdfs)):
+            if len(results) >= max_pdf_limit:
+                break
+            if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                 break
             try:
                 art_resp = await self._get(art_url)
@@ -462,35 +496,65 @@ class PublisherCrawler:
                     except Exception:
                         xml_text = None
 
-                pdf_info = None
-                pdf_candidates = adapter.discover_pdfs(art_soup, art_final_url)
-                diagnostics["pdf_candidates_found"] += len(pdf_candidates)
-                if download_pdfs and pdf_candidates:
-                    try:
-                        pdf_info = await self._download_pdf(pdf_candidates[0], output_dir)
-                        if pdf_info:
-                            diagnostics["pdf_downloaded"] += 1
-                        else:
-                            diagnostics["invalid_or_failed_pdfs"] += 1
-                    except Exception as exc:
-                        diagnostics["invalid_or_failed_pdfs"] += 1
-                        diagnostics["errors"].append({
-                            "phase": "pdf_download",
-                            "url": pdf_candidates[0],
-                            "error": str(exc)[:200],
-                            "failure_category": classify_failure(error=exc),
-                        })
-
-                parsed = parse_publisher_article(
+                # Pre-filter using HTML/JATS metadata BEFORE downloading PDF to avoid wasted bandwidth/cap exhaustion.
+                html_preview = parse_publisher_article(
                     article_url=canonicalize_url(art_final_url),
                     html_text=art_html,
                     jats_xml_text=xml_text,
-                    pdf_path=pdf_info["path"] if pdf_info else None,
-                    pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_candidates[0] if pdf_candidates else None)),
+                    pdf_path=None,
+                    pdf_url=None,
                     dom_selectors=adapter.dom_selectors,
                     adapter_name=adapter.name,
                     platform_name=identification["platform"],
                 )
+                if kw_low and html_preview.get("title"):
+                    preview_hay = " ".join([
+                        html_preview.get("title") or "",
+                        html_preview.get("abstract") or "",
+                        " ".join(html_preview.get("keywords") or []),
+                    ]).casefold()
+                    has_rich_preview = bool(html_preview.get("abstract") or html_preview.get("keywords") or len(preview_hay) >= 120)
+                    if has_rich_preview and kw_low not in preview_hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
+
+                pdf_info = None
+                pdf_candidates = adapter.discover_pdfs(art_soup, art_final_url)
+                diagnostics["pdf_candidates_found"] += len(pdf_candidates)
+                if download_pdfs and pdf_candidates and diagnostics["pdf_downloaded"] < max_pdf_limit:
+                    cand_pdf_url = canonicalize_url(pdf_candidates[0])
+                    if cand_pdf_url not in seen_pdf_urls:
+                        seen_pdf_urls.add(cand_pdf_url)
+                        try:
+                            pdf_info = await self._download_pdf(pdf_candidates[0], output_dir)
+                            if pdf_info:
+                                diagnostics["pdf_downloaded"] += 1
+                            else:
+                                diagnostics["invalid_or_failed_pdfs"] += 1
+                        except Exception as exc:
+                            diagnostics["invalid_or_failed_pdfs"] += 1
+                            diagnostics["errors"].append({
+                                "phase": "pdf_download",
+                                "url": pdf_candidates[0],
+                                "error": str(exc)[:200],
+                                "failure_category": classify_failure(error=exc),
+                            })
+
+                parsed = (
+                    parse_publisher_article(
+                        article_url=canonicalize_url(art_final_url),
+                        html_text=art_html,
+                        jats_xml_text=xml_text,
+                        pdf_path=pdf_info["path"] if pdf_info else None,
+                        pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_candidates[0] if pdf_candidates else None)),
+                        dom_selectors=adapter.dom_selectors,
+                        adapter_name=adapter.name,
+                        platform_name=identification["platform"],
+                    )
+                    if pdf_info is not None
+                    else html_preview
+                )
+                parsed["pdf_downloaded"] = bool(pdf_info)
 
                 if kw_low:
                     hay = " ".join([
@@ -499,6 +563,7 @@ class PublisherCrawler:
                         " ".join(parsed.get("keywords") or []),
                     ]).casefold()
                     if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
                         continue
                     diagnostics["keyword_matches"] += 1
 
