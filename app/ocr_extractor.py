@@ -115,8 +115,13 @@ def _get_engine():
     return RapidOCR()
 
 
-def ocr_page(page: fitz.Page, dpi: int = 240) -> str:
-    """Render one PDF page (normalizing rotation) and return OCR text."""
+def ocr_page_with_layout(page: fitz.Page, dpi: int = 240) -> tuple[str, list[dict[str, Any]]]:
+    """Render one PDF page (normalizing rotation) and return (text, layout_lines).
+
+    Each layout line converts RapidOCR pixel bounding boxes into PDF points so
+    layout-first title/author extraction can distinguish large scanned titles
+    from smaller journal mastheads and author lines without heuristics.
+    """
     import numpy as np
 
     engine = _get_engine()
@@ -133,9 +138,51 @@ def ocr_page(page: fitz.Page, dpi: int = 240) -> str:
     image = np.frombuffer(pix.samples, dtype=np.uint8)
     image = image.reshape(pix.height, pix.width, pix.n)
     output = engine(image)
-    lines = getattr(output, "txts", None) or ()
-    raw_text = "\n".join(str(line).strip() for line in lines if str(line).strip())
-    return repair_ocr_email_artifacts(raw_text)
+    raw_txts = getattr(output, "txts", None) or ()
+    raw_boxes = getattr(output, "boxes", None)
+    if raw_boxes is None:
+        raw_boxes = []
+
+    text_lines: list[str] = []
+    layout_lines: list[dict[str, Any]] = []
+    for idx, raw in enumerate(raw_txts):
+        line_txt = repair_ocr_email_artifacts(str(raw).strip())
+        if not line_txt:
+            continue
+        text_lines.append(line_txt)
+        if idx < len(raw_boxes) and raw_boxes[idx] is not None:
+            pts = raw_boxes[idx]
+            xs = [float(pt[0]) / scale for pt in pts]
+            ys = [float(pt[1]) / scale for pt in pts]
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
+            h_pt = max(y1 - y0, 4.0)
+        else:
+            x0, x1 = 50.0, 520.0
+            y0 = 40.0 + idx * 14.0
+            y1 = y0 + 12.0
+            h_pt = 11.0
+        layout_lines.append({
+            "text": line_txt,
+            "author_text": line_txt,
+            "font_size": round(h_pt, 2),
+            "max_font_size": round(h_pt, 2),
+            "is_bold": False,
+            "x0": x0,
+            "y0": y0,
+            "x1": x1,
+            "y1": y1,
+            "is_ocr": True,
+        })
+
+    layout_lines.sort(key=lambda ln: (ln["y0"], ln["x0"]))
+    return "\n".join(text_lines), layout_lines
+
+
+def ocr_page(page: fitz.Page, dpi: int = 240) -> str:
+    """Render one PDF page (normalizing rotation) and return OCR text."""
+    raw_text, _ = ocr_page_with_layout(page, dpi=dpi)
+    return raw_text
 
 
 def extract_page_texts(

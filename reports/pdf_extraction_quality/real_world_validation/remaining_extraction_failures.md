@@ -1,24 +1,24 @@
-# Remaining Extraction Failures & Root Causes
+# Remaining Extraction Failures & Status Reconciliation
 
-## 1. Document-Type / Non-Article PDFs (Expected Limitations)
-- `RW_001` (`00fbd5f3`): 1-page South Sudan Medical Journal letter/response signed at the bottom (no standard byline block). Email `eluzaihakim@doctors.org.uk` recovered honestly as unassigned.
-- `RW_007` (`23c95ed2`): Scanned Google Forms web survey (`1/17`), not a research paper.
-- `RW_014` (`101bbc75`): 210-page full journal issue PDF (AEN); page 1 is a Table of Contents of 11 articles.
-- `RW_061` (`05d4b208`): Journal of Neuroeducation cover/index sheet.
-- `RW_091` (`e06abd76`): NHS PowerPoint patient leaflet (`support@camdiab.com` cleanly flagged editorial).
+## 1. Previously Listed Phase-1/Phase-2 Targets — All 10 Fixed & Verified
 
-## 2. Script / OCR Model Gaps
-- `RW_005` (`0dc03368`) & `RW_008` (`2cd9de2d`): PUA-encoded Cyrillic PDFs; RapidOCR's default model lacks a Cyrillic dictionary.
-- `RW_051` (`02420b93`): Arabic RTL presentation-form PDF requiring bidi visual reordering and Arabic-aware name extraction.
+| Case | Issue | Final Status | Verified Result |
+|---|---|---|---|
+| `RW_012` | All-caps author block & wrong email | **FIXED** | `3/3` authors (`ÁLVARO RAMÍREZ BOTERO`, `JUAN PABLO RESTREPO URIBE`, `BLANCA MIRIAM VALENCIA ECHAVARRÍA`), `3/3` emails, `0` unassigned |
+| `RW_037` | Missing Cyrillic author `Скрябин В.Ю.` | **FIXED** | `1/1` (`Скрябин В.Ю.`) + `sardonios@yandex.ru`, `0` unassigned |
+| `RW_087` | `BioMed Central` false author + email | **FIXED** | `5/5` real authors (`Mikko Honkasalo..Outi Elonheimo`) + `mikko.honkasalo@nurmijarvi.fi`, `0` unassigned |
+| `RW_095` | Wrong author order (`Huda Salih` 3rd) | **FIXED** | `3/3` **exact order** (`Huda Salih`, `Soufiane Bengelloun Zahr`, `John Hix`) + `1/1` email |
+| `RW_099` | Missing wrapped `Gabriel Salk` | **FIXED** | `9/9` **exact order** (incl. `Gabriel Salk`) + `1/1` email |
+| `RW_083` | Missing lowercase `liu ning`, `wu lanlan` | **FIXED** | `9/9` **exact order** + `2/2` emails |
+| `RW_070` | Unassigned `(M.A.)` email | **FIXED** | `3/3` authors + `3/3` emails (`Mustafa Ay=mustafaayidil@hotmail.com`) |
+| `RW_078` | 2 unassigned emails without parens | **FIXED** | `8/8` authors + `8/8` emails (`ikerimova1@`, `kondybayeva.a@`), `0` unassigned |
+| `RW_105` | 2 missing authors + `lmunthali@mlw.mw` | **FIXED** | `17/17` **exact order** + both emails attached to `Laura Munthali`, `0` unassigned |
+| `RW_002` | Bulgarian Cyrillic `доц. д-р` author + email | **FIXED** | `1/1` (`Николай Иванов Минковски`) + `nminkovski@ltu.bg`, `0` unassigned |
+| `RW_006` | OCR masthead picked instead of title | **FIXED** | Exact title `'Notas sobre la delincuencia de menores y el papel del psicólogo'` + `['Ernesto COY FERRER']` (`PDF_OCR`) |
 
-## 3. Specific Remaining Layout / Matching Bugs (Actionable Backlog)
-- **`RW_012` (`498e4ee6`, Psicoespacios `MIXED`):** Extracted Spanish subtitle fragment `'Universitaria de Envigado'` as a fake author and assigned `blancamiriam@gmail.com` to it instead of the all-caps author block (`ÁLVARO RAMÍREZ BOTERO`, `JUAN PABLO RESTREPO URIBE`, `BLANCA MIRIAM VALENCIA ECHAVARRÍA`). Cause: `is_bold`/font-size of all-caps 7.6pt author block fell below the 16pt English subtitle.
-- **`RW_037` (`03e2fddc`, Russian OJS):** `_split_byline_text('Скрябин В.Ю.')` passes in isolation, yet layout extraction skipped line 6 (`Скрябин В.Ю.`) — likely `font_size` / `x_min` interaction below the long Cyrillic title.
-- **`RW_087` (`31762d78`, Helda repository cover):** Publisher line `'BioMed Central'` was extracted as a fake author (and assigned `mikko.honkasalo@nurmijarvi.fi`). Adding publisher-line guard (`biomed central`, `springer science`) + trailing `(Tintti)` nickname handling will resolve this cleanly.
-- **`RW_095` (`3cb4c589`, Brown Hospital Medicine):** Extracted all 3 authors correctly but placed **`Huda Salih` 3rd instead of 1st** (true order: `Huda Salih, Soufiane Bengelloun Zahr, John Hix`) because of superscript vertical offset splitting line 4.
-- **`RW_099` (`563c58cf`, Brown Hospital Medicine):** Recovered 8/9 authors; wrapped name `'Gabriel\nSalk'` split across two lines dropped `Gabriel Salk`.
-- **`RW_083` (`bd89ea7e`, Research Square):** 7/9 authors recovered; first two authors (`liu ning`, `wu lanlan`) are **lowercase** in the source PDF.
-- **`RW_070` (`2fa39fc2`, MDPI Medicina):** 3/3 authors and 2/3 emails matched; `mustafaayidil@hotmail.com (M.A.)` remained unassigned because initials-in-parentheses matching missed 2-letter `(M.A.)`.
-- **`RW_078` (`98838d87`, MDPI Medical Sciences):** 8/8 authors and 6/8 emails matched; 2 single-author affiliation lines without parenthesized initials (`ikerimova1@amu.edu.az`, `kondybayeva.a@kaznmu.kz`) remained unassigned.
-- **`RW_006` (`167207d3`, Spanish OCR):** Author exact (`Ernesto COY FERRER`), but uniform synthetic OCR font size picked journal masthead `'Apuntes de Psicología'` instead of the title.
-- **`RW_080` (`a50ae6ef`, Arq Neuropsiquiatr Theses excerpt):** Page 1 begins mid-word (`dex. Evaluation...`) with no standard article title header; rejected cleanly as `None` rather than emitting corrupt text.
+## 2. Still-Unresolved Honest Limitations
+
+- **PUA-encoded Cyrillic scanned PDFs (`RW_005`, `RW_008`):** RapidOCR's bundled `PP-OCRv6_rec_small.onnx` lacks a Cyrillic dictionary. Candidate model `cyrillic_PP-OCRv5_rec_mobile.onnx` is defined in `rapidocr/default_models.yaml` but is not installed locally offline.
+- **Arabic RTL presentation-form PDF (`RW_051`):** Requires visual bidi reordering and an Arabic OCR/recognition model (`arabic_PP-OCRv5_rec_mobile.onnx`).
+- **Non-article / atypical documents (`RW_001` signed letter, `RW_007` scanned Google Forms survey, `RW_014` 210-page journal issue TOC, `RW_061` cover/index sheet, `RW_080` mid-word thesis excerpt, `RW_091` NHS patient leaflet):** Correctly not fabricated into single-article records; editorial email `support@camdiab.com` flagged cleanly.
+- **`RW_089` Helda truncated cover:** Cover sheet lists only 5 of 12 authors followed by `...`; the remaining 7 authors and `seppo.ylaherttuala@uef.fi` appear only in the citation/article body.

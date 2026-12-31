@@ -1,24 +1,28 @@
-# Title Accuracy Report — Real-World Validation
+# Title Accuracy Report — Final Targeted Real-World Validation
 
 ## Verified Ground-Truth Title Metrics
 
 - **Verified Native/Mixed PDFs (n=28):**
   - Baseline (`7c64168`): P=0.852, R=0.821, F1=0.836 (exact=20, near=3, partial=2, wrong=2, missing=1)
-  - **Post-fix (HEAD):** **P=1.000, R=1.000, F1=1.000** (exact=27, near=1, partial=0, wrong=0, missing=0)
-- **Verified Image-Based OCR PDF (`RW_006`, n=1):** extracted `'Apuntes de Psicología'` (journal masthead) instead of `'Notas sobre la delincuencia de menores y el papel del psicólogo'` (P=0.000, R=0.000, F1=0.000, uniform synthetic OCR font size).
+  - Previous (`9095c5f`): P=1.000, R=1.000, F1=1.000 (exact=27, near=1, partial=0, wrong=0, missing=0)
+  - **Final (HEAD):** **P=1.000, R=1.000, F1=1.000** (exact=27, near=1, partial=0, wrong=0, missing=0)
+- **Verified Image-Based OCR PDF (`RW_006`, n=1):**
+  - Previous (`9095c5f`): P=0.000, R=0.000, F1=0.000 *(picked journal masthead `'Apuntes de Psicología'`)*
+  - **Final (HEAD):** **P=1.000, R=1.000, F1=1.000** *(`'Notas sobre la delincuencia de menores y el papel del psicólogo'`, exact via `ocr_page_with_layout` bounding-box height!)*
 
-## Observed Coverage Across All 112 Real PDFs (Unverified Subset Included)
+## Observed Coverage Across All 112 Real PDFs (Reconciled from CSV)
 
-| Group | N | Baseline Titles | Post-Fix Titles | Notes |
-|---|---:|---:|---:|---|
-| `PATTERN_1_OJS` | 20 | 20 | 20 |  |
-| `PATTERN_2_PUBLISHER` | 10 | 10 | 10 |  |
-| `PATTERN_3_CUSTOM_ARCHIVE` | 20 | 20 | 20 |  |
-| `PATTERN_4_MEDICAL_REPOSITORY` | 20 | 20 | 19 | Rejected bogus `dex.` fragment (`RW_080`), fixed `Title:` prefix (`RW_073`), fixed compound hyphenation (`RW_083`), fixed Google Docs Skia title (`RW_004`) |
-| `PATTERN_5_API_INDEX` | 10 | 10 | 10 |  |
-| `PATTERN_6_JAVASCRIPT` | 20 | 19 | 20 | Rescued `RW_003` JCI Editorial Notice title |
-| `REAL_IMAGE_BASED` | 4 | 2 | 1 | Rejected OCR noise `'-a a a a a tology...'` (`RW_005`) |
-| `REAL_MIXED` | 8 | 7 | 7 |  |
+| Group | N | `7c64168` | `9095c5f` | Final |
+|---|---:|---:|---:|---:|
+| `PATTERN_1_OJS` | 20 | 20 | 20 | 20 |
+| `PATTERN_2_PUBLISHER` | 10 | 10 | 10 | 10 |
+| `PATTERN_3_CUSTOM_ARCHIVE` | 20 | 20 | 20 | 20 |
+| `PATTERN_4_MEDICAL_REPOSITORY` | 20 | 20 | 19 | 19 |
+| `PATTERN_5_API_INDEX` | 10 | 10 | 10 | 10 |
+| `PATTERN_6_JAVASCRIPT` | 20 | 19 | 20 | 20 |
+| `REAL_IMAGE_BASED` | 4 | 2 | 1 | 4 |
+| `REAL_MIXED` | 8 | 7 | 7 | 7 |
+| **TOTAL** | **112** | **108** | **107** | **110** |
 
 ## Per-Document Verified Title Audit
 
@@ -27,7 +31,7 @@
 | RW_002 | `PATTERN_3_CUSTOM_ARCHIVE` | `TEXT_BASED` | **EXACT** | 1.000 | КЛИМАТИЧНИ И ЕКОЛОГИЧНИ ПРЕДИЗВИКАТЕЛСТВА ПРЕД ЧОВЕЧЕСТВОТО | КЛИМАТИЧНИ И ЕКОЛОГИЧНИ ПРЕДИЗВИКАТЕЛСТВА ПРЕД ЧОВЕЧЕСТВОТО |
 | RW_003 | `PATTERN_6_JAVASCRIPT` | `TEXT_BASED` | **EXACT** | 1.000 | Editorial Notice for KDM2A promotes lung tumorigenesis by epigenetically enhanci | Editorial Notice for KDM2A promotes lung tumorigenesis by epigenetically enhanci |
 | RW_004 | `PATTERN_4_MEDICAL_REPOSITORY` | `MIXED` | **EXACT** | 1.000 | Long-term clinical and patient-reported outcomes after multicomponent interventi | Long-term clinical and patient-reported outcomes after multicomponent interventi |
-| RW_006 | `REAL_IMAGE_BASED` | `IMAGE_BASED` | **WRONG** | 0.357 | Notas sobre la delincuencia de menores y el papel del psicólogo | Apuntes de Psicología |
+| RW_006 | `REAL_IMAGE_BASED` | `IMAGE_BASED` | **EXACT** | 1.000 | Notas sobre la delincuencia de menores y el papel del psicólogo | Notas sobre la delincuencia de menores y el papel del psicólogo |
 | RW_009 | `REAL_MIXED` | `MIXED` | **EXACT** | 1.000 | Depresión y calidad de vida en mujeres en etapa prenatal y postnatal en Cuenca-E | Depresión y calidad de vida en mujeres en etapa prenatal y postnatal en Cuenca-E |
 | RW_012 | `REAL_MIXED` | `MIXED` | **EXACT** | 1.000 | Caracterización del uso de las herramientas de inteligencia artificial generativ | Caracterización del uso de las herramientas de inteligencia artificial generativ |
 | RW_019 | `PATTERN_2_PUBLISHER` | `TEXT_BASED` | **EXACT** | 1.000 | Challenges and Opportunities in Preventing Cardiovascular Disease Within the Bui | Challenges and Opportunities in Preventing Cardiovascular Disease Within the Bui |

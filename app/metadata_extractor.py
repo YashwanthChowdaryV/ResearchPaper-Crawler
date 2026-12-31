@@ -18,6 +18,7 @@ from app.ocr_extractor import (
     classify_pdf_type,
     is_text_usable,
     ocr_page,
+    ocr_page_with_layout,
     select_ocr_candidate_indices,
 )
 
@@ -110,7 +111,8 @@ AFFILIATION_HINTS = re.compile(
     r"foundation|initiative|conservation|association|society|ministry|"
     r"council|organization|organisation|office|division|unit|"
     r"address|correspondence|corresponding|street|road|avenue|postal|"
-    r"universidad|universidade|università|universität|universitas|universitet|"
+    r"universidad|universidade|università|universität|universitas|universitet|universitari[ao]|"
+    r"академия|университет|институт|кафедра|факультет|больница|центр|россия|москва|министерство|образования|научный|медицинская|"
     r"sveučilište|sveučilišta|fakultet|odsjek|odjel|katedra|centar|institut|instytut|"
     r"departamento|dipartimento|département|departemen|instituto|istituto|"
     r"facultad|facoltà|faculdade|escuela|scuola|escola|clínica|clinica|"
@@ -133,6 +135,24 @@ AFFILIATION_HINTS = re.compile(
     r"psicoterapia|specializzazione|studi|dottorato|psicología|humanista"
     r")\b",
     re.IGNORECASE,
+)
+
+_PUBLISHER_NAME_RE = re.compile(
+    r"(?i)^(?:"
+    r"biomed\s+central|"
+    r"springer(?:\s+science.*|\s+nature)?|"
+    r"taylor\s*&\s*francis|"
+    r"wiley[\s-]*blackwell|"
+    r"sage\s+publications?|"
+    r"spandidos\s+publications?|"
+    r"elsevier(?:\s+b\.?v\.?)?|"
+    r"mdpi\s+ag|"
+    r"frontiers\s+media|"
+    r"wolters\s+kluwer|"
+    r"nature\s+portfolio|"
+    r"oxford\s+university\s+press|"
+    r"cambridge\s+university\s+press"
+    r")$"
 )
 
 # Extra check: affiliation line starting with a digit/letter label and comma/institution
@@ -394,6 +414,17 @@ def _extract_lines_from_page_dict(page_dict: dict[str, Any]) -> list[dict[str, A
                 "y1": float(bbox[3]),
             })
 
+    # Filter out tiny standalone superscript-only marker lines (e.g. "1", "2", "11"
+    # at 4.5pt) before visual-row grouping so they never split a single author row
+    # (e.g., "Huda Salih, MD" vs "1, Soufiane Bengelloun Zahr, MD").
+    lines = [
+        ln for ln in lines
+        if not (
+            ln["font_size"] <= 6.2
+            and re.fullmatch(r"[\d,\s;*†‡§a-eA-E\-–]+", clean_text(ln["text"]))
+        )
+    ]
+
     lines.sort(key=lambda ln: (ln["y0"], ln["x0"]))
 
     # Group spans lying on the same visual row (tiny baseline/superscript
@@ -590,7 +621,7 @@ def _extract_title_from_layout(
     best_cluster: list[dict[str, Any]] | None = None
 
     for target_size in size_buckets:
-        size_tol = max(target_size * 0.055, 0.5)
+        size_tol = max(target_size * 0.18, 1.8) if is_ocr_doc else max(target_size * 0.055, 0.5)
         same_size = [
             ln for ln in eligible
             if abs(ln["font_size"] - target_size) <= size_tol
@@ -761,6 +792,8 @@ def _looks_like_person_name(value: str) -> bool:
         return False
     if EMAIL_RE.search(value) or DOI_RE.search(value):
         return False
+    if _PUBLISHER_NAME_RE.match(value):
+        return False
     if re.search(r"https?://|www\.|orcid\.org", value, re.IGNORECASE):
         return False
     # Reject translated-title fragments starting with a lowercase English conjunction/preposition.
@@ -857,7 +890,7 @@ def _flip_semicolon_surname_first(value: str) -> list[str] | None:
     """Parse repository cover-sheet bylines formatted as 'Surname, Given; Surname, Given'."""
     if ";" not in value:
         return None
-    segments = [seg.strip(" ,;:.–—-()") for seg in value.split(";") if seg.strip()]
+    segments = [seg.strip(" ,;:.–—-") for seg in value.split(";") if seg.strip()]
     if len(segments) < 2:
         return None
     flipped: list[str] = []
@@ -867,6 +900,8 @@ def _flip_semicolon_surname_first(value: str) -> list[str] | None:
         if seg.count(",") != 1:
             return None
         last, first = [s.strip() for s in seg.split(",", 1)]
+        # Strip optional parenthetical nickname (e.g. "Outi (Tintti)" -> "Outi").
+        first = re.sub(r"\s*\([^)]{1,25}\)\s*", " ", first).strip()
         if not last or not first or len(last.split()) > 2 or len(first.split()) > 3:
             return None
         cand = normalize_name(f"{first} {last}")
@@ -1043,8 +1078,20 @@ def _extract_authors_from_layout(
             suspicious.append(r_txt)
             continue
         if _is_affiliation_or_meta_line(r_txt):
-            suspicious.append(r_txt)
-            continue
+            # Keep an author byline that legitimately ends with a consortium/centre
+            # (e.g. "..., Prestige Tatenda Makanga, Ph.D, The HE2AT Centre") as long
+            # as the line has no email/DOI/URL/affiliation-number prefix and parses
+            # clean person names before the trailing affiliation token.
+            has_hard_meta = bool(
+                EMAIL_RE.search(r_txt)
+                or DOI_RE.search(r_txt)
+                or re.search(r"https?://|www\.|orcid\.org", r_txt, re.IGNORECASE)
+                or AFFILIATION_PREFIX_RE.match(r_txt)
+                or re.match(r"(?i)^(?:department|faculty|school|university|hospital|institute|centre|center|college)\b", r_txt)
+            )
+            if not (parsed and not has_hard_meta):
+                suspicious.append(r_txt)
+                continue
         # Skip lines whose raw text ends with a period AND look like a sentence/subtitle
         # (unless the line explicitly begins with "Authors:").
         if not has_authors_prefix and len(a_txt.split()) >= 6 and re.search(r"[?!:]", a_txt):
@@ -1052,14 +1099,28 @@ def _extract_authors_from_layout(
             continue
         # Check whether this line contains at least one plausible person name OR is
         # a single trailing wrapped name token continuing a previous author line.
+        # Handle wrapped semicolon-separated Surname, Given byline (e.g.
+        # "Honkasalo, Mikko; ... Elonheimo," + "Outi (Tintti)").
+        if not parsed and ";" in a_txt and a_txt.rstrip().endswith(",") and idx + 1 < len(region):
+            nxt_ln = region[idx + 1]
+            if abs(nxt_ln["font_size"] - ln["font_size"]) <= 0.6 and not _is_affiliation_or_meta_line(nxt_ln["text"]):
+                combined_parsed = _split_byline_text(f"{a_txt} {nxt_ln['author_text']}")
+                if len(combined_parsed) >= 2:
+                    eligible_indices.append(idx)
+                    eligible_indices.append(idx + 1)
+                    continue
         if parsed:
-            eligible_indices.append(idx)
+            if idx not in eligible_indices:
+                eligible_indices.append(idx)
+        elif eligible_indices and idx == eligible_indices[-1]:
+            continue
         elif eligible_indices and idx == eligible_indices[-1] + 1:
             # Handle wrapped author name like "María \n Iriarte Rivero d."
             prev_ln = region[eligible_indices[-1]]
             if (
                 not re.fullmatch(r"[\d\s\-–/.,:]+", a_txt)
-                and abs(ln["font_size"] - prev_ln["font_size"]) <= 1.0
+                and not re.search(r"[()–—]", a_txt)
+                and abs(ln["font_size"] - prev_ln["font_size"]) <= 0.6
                 and (ln["y0"] - prev_ln["y1"]) <= max(prev_ln["font_size"] * 1.4, 12.0)
                 and not BODY_SENTENCE_HINTS.search(a_txt)
             ):
@@ -1070,8 +1131,59 @@ def _extract_authors_from_layout(
             suspicious.append(r_txt)
 
     if not eligible_indices:
+        # Rescue rare stacked bold lowercase-author + institution blocks (e.g. Research Square
+        # "liu ning\nJinan University") ONLY when a bold 2-3 word alphabetic line sits
+        # immediately above an affiliation line.
+        stacked_fallback: list[str] = []
+        for idx in range(len(region) - 1):
+            ln = region[idx]
+            nxt = region[idx + 1]
+            a_txt = clean_text(ln["author_text"])
+            if (
+                ln["is_bold"]
+                and 2 <= len(a_txt.split()) <= 3
+                and not _is_affiliation_or_meta_line(a_txt)
+                and not BODY_SENTENCE_HINTS.search(a_txt)
+                and not _PUBLISHER_NAME_RE.match(a_txt)
+                and re.fullmatch(r"[A-Za-zÀ-ÖØ-Þà-öø-ÿ\-'\s]+", a_txt)
+                and _is_affiliation_or_meta_line(nxt["text"])
+                and not re.match(r"(?i)^(?:received|accepted|published|keywords|doi|copyright|license|abstract)", a_txt)
+            ):
+                stacked_fallback.append(a_txt)
+        if stacked_fallback:
+            return unique(stacked_fallback), 0.72, warnings, unique(suspicious[:10])
         warnings.append("No confidently identifiable author byline found below the title.")
         return [], 0.0, warnings, unique(suspicious[:10])
+
+    # Include preceding bold lowercase author lines sitting directly above an
+    # affiliation line when they share the exact font size, boldness, and left margin
+    # of an already-verified author block (e.g., "liu ning\nJinan University" above "Lei Jiaojiao").
+    if eligible_indices:
+        first_el = region[eligible_indices[0]]
+        if first_el["is_bold"]:
+            prefix_indices: list[int] = []
+            for idx in range(eligible_indices[0] - 1, -1, -1):
+                ln = region[idx]
+                a_txt = clean_text(ln["author_text"])
+                if _is_affiliation_or_meta_line(ln["text"]):
+                    continue
+                nxt = region[idx + 1] if idx + 1 < len(region) else None
+                if (
+                    nxt is not None
+                    and _is_affiliation_or_meta_line(nxt["text"])
+                    and ln["is_bold"]
+                    and abs(ln["font_size"] - first_el["font_size"]) <= 0.6
+                    and abs(ln["x0"] - first_el["x0"]) <= 8.0
+                    and 2 <= len(a_txt.split()) <= 3
+                    and not BODY_SENTENCE_HINTS.search(a_txt)
+                    and not _PUBLISHER_NAME_RE.match(a_txt)
+                    and re.fullmatch(r"[A-Za-zÀ-ÖØ-Þà-öø-ÿ\-'\s]+", a_txt)
+                    and not re.match(r"(?i)^(?:received|accepted|published|keywords|doi|copyright|license|abstract|research\s+article)", a_txt)
+                ):
+                    prefix_indices.append(idx)
+            if prefix_indices:
+                prefix_indices.reverse()
+                eligible_indices = prefix_indices + eligible_indices
 
     # Group eligible lines into:
     #   (a) contiguous multi-line byline blocks (e.g., pt_lurz_bonobos, phenomena_32, revistaaen_16801)
@@ -1096,7 +1208,7 @@ def _extract_authors_from_layout(
         # (e.g., Research Square) never concatenate separate authors without a comma.
         is_adjacent = (
             idx == prev_idx + 1
-            and abs(ln["font_size"] - prev["font_size"]) <= 1.0
+            and abs(ln["font_size"] - prev["font_size"]) <= 0.6
             and ln["is_bold"] == prev["is_bold"]
             and gap <= max(prev["font_size"] * 1.8, 16.0)
         )
@@ -1114,6 +1226,11 @@ def _extract_authors_from_layout(
         joined = clean_text(" ".join(ln["author_text"] for ln in group))
         joined = re.sub(r"([A-Za-zÀ-ÖØ-Þà-öø-ÿ])-\s+([A-ZÀ-ÖØ-Þ])", r"\1-\2", joined)
         names = _split_byline_text(joined)
+        if not names and len(group) == 1 and group[0]["is_bold"]:
+            # Preserve verified bold lowercase author line sitting above an affiliation (e.g. "liu ning").
+            cand = normalize_name(joined)
+            if 2 <= len(cand.split()) <= 3 and re.fullmatch(r"[A-Za-zÀ-ÖØ-Þà-öø-ÿ\-'\s]+", cand) and not _PUBLISHER_NAME_RE.match(cand):
+                names = [cand]
         if names:
             parsed_groups.append((names, group[0]["font_size"], group[0]["is_bold"], group[0]["y0"]))
 
@@ -1287,14 +1404,14 @@ def extract_pdf_metadata(
             if not is_text_usable(page_texts[0]["text"]) and document[0].get_images():
                 ocr_attempted = True
                 try:
-                    ocr_text = ocr_page(document[0])
+                    ocr_text, ocr_lines = ocr_page_with_layout(document[0])
                     ocr_available = True
                     if ocr_text.strip():
                         page_texts[0]["text"] = ocr_text
                         page_texts[0]["text_source"] = "rapidocr"
                         ocr_pages.append(1)
                         content_page_idx = 0
-                        content_lines = _lines_from_ocr_text(ocr_text)
+                        content_lines = ocr_lines or _lines_from_ocr_text(ocr_text)
                         content_page_height = float(document[0].rect.height)
                         content_page_width = float(document[0].rect.width)
                 except Exception as exc:
@@ -1326,15 +1443,17 @@ def extract_pdf_metadata(
         else:
             # Truly scanned/image-based PDF: run bounded RapidOCR (first 2 pages + last page).
             ocr_attempted = True
+            ocr_layout_by_idx: dict[int, list[dict[str, Any]]] = {}
             for idx in select_ocr_candidate_indices(num_pages, max_ocr_pages=3):
                 if is_text_usable(page_texts[idx]["text"]):
                     continue
                 try:
-                    ocr_text = ocr_page(document[idx])
+                    ocr_text, ocr_lines = ocr_page_with_layout(document[idx])
                     ocr_available = True
                     if ocr_text.strip():
                         page_texts[idx]["text"] = ocr_text
                         page_texts[idx]["text_source"] = "rapidocr"
+                        ocr_layout_by_idx[idx] = ocr_lines
                         ocr_pages.append(idx + 1)
                 except Exception as exc:
                     if ocr_available is None:
@@ -1344,7 +1463,9 @@ def extract_pdf_metadata(
                     )
             content_page_idx = 0
             if page_texts[0]["text_source"] == "rapidocr":
-                content_lines = _lines_from_ocr_text(page_texts[0]["text"])
+                content_lines = ocr_layout_by_idx.get(0) or _lines_from_ocr_text(page_texts[0]["text"])
+                content_page_height = float(document[0].rect.height)
+                content_page_width = float(document[0].rect.width)
             else:
                 page = document[0]
                 content_lines = _extract_lines_from_page_dict(page.get_text("dict"))
@@ -1355,13 +1476,13 @@ def extract_pdf_metadata(
         if has_usable_front_page and not is_text_usable(page_texts[content_page_idx]["text"]):
             ocr_attempted = True
             try:
-                ocr_text = ocr_page(document[content_page_idx])
+                ocr_text, ocr_lines = ocr_page_with_layout(document[content_page_idx])
                 ocr_available = True
                 if ocr_text.strip():
                     page_texts[content_page_idx]["text"] = ocr_text
                     page_texts[content_page_idx]["text_source"] = "rapidocr"
                     ocr_pages.append(content_page_idx + 1)
-                    content_lines = _lines_from_ocr_text(ocr_text)
+                    content_lines = ocr_lines or _lines_from_ocr_text(ocr_text)
             except Exception as exc:
                 if ocr_available is None:
                     ocr_available = False

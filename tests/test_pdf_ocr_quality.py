@@ -262,6 +262,111 @@ class TestPdfOcrQuality(unittest.TestCase):
             res2 = extract_pdf_metadata(p2)
             self.assertEqual(res2["authors"], ["Shiyu Ye", "Hongrong Yu", "Ling Lan"])
 
+    def test_09_phase1_targeted_author_and_email_fixes(self):
+        from app.author_email_extractor import _name_key, build_author_email_records
+        from app.metadata_extractor import _is_affiliation_or_meta_line, _looks_like_person_name, _split_byline_text
+
+        # RW_012: Spanish 'Universitaria' rejected; real Spanish author accepted
+        self.assertTrue(_is_affiliation_or_meta_line("Universitaria de Envigado"))
+        self.assertTrue(_looks_like_person_name("ÁLVARO RAMÍREZ BOTERO"))
+        self.assertTrue(_looks_like_person_name("JUAN PABLO RESTREPO URIBE"))
+
+        # RW_087: Publisher phrases rejected; real surnames Taylor/Francis NOT broken
+        self.assertFalse(_looks_like_person_name("BioMed Central"))
+        self.assertFalse(_looks_like_person_name("Springer Nature"))
+        self.assertFalse(_looks_like_person_name("Spandidos Publications"))
+        self.assertTrue(_looks_like_person_name("Robert Taylor"))
+        self.assertTrue(_looks_like_person_name("Mary Francis"))
+        self.assertEqual(
+            _split_byline_text("Honkasalo, Mikko; Sane, Timo; Linna, Miika; Honkasalo, Atte; Elonheimo, Outi (Tintti)"),
+            ["Mikko Honkasalo", "Timo Sane", "Miika Linna", "Atte Honkasalo", "Outi Elonheimo"],
+        )
+
+        # RW_037: Cyrillic institution rejected; pure-Cyrillic author preserved in email matching
+        self.assertTrue(_is_affiliation_or_meta_line("Российская медицинская академия непрерывного профессионального образования, Москва, Россия"))
+        self.assertTrue(bool(_name_key("Скрябин В.Ю.")))
+        cyr_built = build_author_email_records(
+            author_values=["Скрябин В.Ю."],
+            email_values=["sardonios@yandex.ru"],
+            email_evidence=[{"email": "sardonios@yandex.ru", "is_correspondence_labeled": True, "source": "pdf_text", "context": "Corresponding author: sardonios@yandex.ru"}],
+        )
+        self.assertEqual(len(cyr_built["authors"]), 1)
+        self.assertEqual(cyr_built["authors"][0]["email"], "sardonios@yandex.ru")
+
+        # RW_070: Parenthesized 2-letter initials (M.A.) match uniquely; ambiguous stays unassigned
+        p70 = build_author_email_records(
+            author_values=["Şule Asri", "Dilara Tüfek Öztan", "Mustafa Ay"],
+            email_values=["mustafaayidil@hotmail.com"],
+            email_evidence=[{"email": "mustafaayidil@hotmail.com", "line_text": "mustafaayidil@hotmail.com (M.A.)", "context": "mustafaayidil@hotmail.com (M.A.)", "source": "pdf_text"}],
+        )
+        self.assertEqual(p70["authors"][2]["email"], "mustafaayidil@hotmail.com")
+        p70_amb = build_author_email_records(
+            author_values=["Mustafa Ay", "Maria Alves"],
+            email_values=["ma.research@example.org"],
+            email_evidence=[{"email": "ma.research@example.org", "line_text": "ma.research@example.org (M.A.)", "context": "ma.research@example.org (M.A.)", "source": "pdf_text"}],
+        )
+        self.assertIn("ma.research@example.org", p70_amb["unassigned_emails"])
+
+        # RW_078: surname.initial and conservative single-vowel long-surname match + negative guard
+        p78 = build_author_email_records(
+            author_values=["Aida Kondybayeva", "Ilhama M. Karimova", "John Smith"],
+            email_values=["kondybayeva.a@kaznmu.kz", "ikerimova1@amu.edu.az", "random@amu.edu.az"],
+            email_evidence=[],
+        )
+        by_n = {a["name"]: a["email"] for a in p78["authors"]}
+        self.assertEqual(by_n["Aida Kondybayeva"], "kondybayeva.a@kaznmu.kz")
+        self.assertEqual(by_n["Ilhama M. Karimova"], "ikerimova1@amu.edu.az")
+        self.assertIn("random@amu.edu.az", p78["unassigned_emails"])
+
+        # RW_105: Multiple legitimate emails preserved for same corresponding author
+        p105 = build_author_email_records(
+            author_values=["Laura Munthali", "Terence Darlington Mushore"],
+            email_values=["laura.munthali@ceshhar.org", "lmunthali@mlw.mw"],
+            email_evidence=[
+                {"email": "laura.munthali@ceshhar.org", "before_segment": "CORRESPONDENCE TO: Laura Munthali", "before_context": "CORRESPONDENCE TO: Laura Munthali", "is_correspondence_labeled": True, "source": "pdf_text"},
+                {"email": "lmunthali@mlw.mw", "before_segment": "", "before_context": "CORRESPONDENCE TO: Laura Munthali, laura.munthali@ceshhar.org", "is_correspondence_labeled": True, "source": "pdf_text"},
+            ],
+        )
+        self.assertEqual(set(p105["authors"][0]["published_emails"]), {"laura.munthali@ceshhar.org", "lmunthali@mlw.mw"})
+        self.assertEqual(p105["unassigned_emails"], [])
+
+    def test_10_phase2_ocr_masthead_vs_large_title_and_superscript_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Small journal masthead (10pt) above large 2-line title (21pt) -> picks title, NOT masthead!
+            scanned = Path(tmp) / "masthead_vs_title.pdf"
+            _make_scanned_page_pdf(
+                scanned,
+                [
+                    ("Journal of Behavioral Medicine", 10, (54, 48)),
+                    ("1994, Vol. 12, 93-103", 9, (54, 64)),
+                    ("Notes on Adolescent Mental Health", 21, (90, 120)),
+                    ("and Clinical Recovery Outcomes", 21, (105, 144)),
+                    ("Ernesto Coy Ferrer", 11, (380, 185)),
+                    ("University of Murcia", 9, (380, 202)),
+                ],
+                add_native_page2=False,
+            )
+            pm = extract_pdf_metadata(scanned)
+            self.assertEqual(pm["metadata_sources"].get("title"), "PDF_OCR")
+            self.assertIn("adolescent mental health", (pm["title"] or "").lower())
+            self.assertIn("recovery outcomes", (pm["title"] or "").lower())
+            self.assertNotIn("behavioral medicine", (pm["title"] or "").lower())
+            self.assertEqual(pm["authors"], ["Ernesto Coy Ferrer"])
+
+            # Tiny standalone superscript (4.5pt) must not reorder left-to-right authors
+            sup_pdf = Path(tmp) / "sup_order.pdf"
+            d = fitz.open()
+            pg = d.new_page(width=595, height=842)
+            pg.insert_text((54, 80), "Chylous Ascites Following Dialysis Catheter Placement", fontsize=15, fontname="hebo")
+            pg.insert_text((54, 110), "Huda Salih, MD", fontsize=9, fontname="helv")
+            pg.insert_text((132, 108), "1, Soufiane Bengelloun Zahr, MD 1, John Hix, MD", fontsize=9, fontname="helv")
+            pg.insert_text((322, 105), "2", fontsize=4.5, fontname="helv")
+            pg.insert_text((54, 140), "Abstract", fontsize=11, fontname="hebo")
+            d.save(str(sup_pdf))
+            d.close()
+            rs = extract_pdf_metadata(sup_pdf)
+            self.assertEqual(rs["authors"], ["Huda Salih", "Soufiane Bengelloun Zahr", "John Hix"])
+
 
 if __name__ == "__main__":
     unittest.main()

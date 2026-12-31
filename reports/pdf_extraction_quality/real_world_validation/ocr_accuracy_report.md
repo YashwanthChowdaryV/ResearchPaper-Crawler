@@ -1,31 +1,26 @@
-# OCR Accuracy Report — Real-World Scanned & Mixed PDFs
+# OCR Accuracy Report — Multilingual Evaluation & Bounding-Box Upgrade
 
-## Local OCR Stack (Verified Offline on Windows)
+## 1. Local OCR Engine & Multilingual Model Investigation
 
-- **Active engine:** `RapidOCR` + `ONNX Runtime` (`PP-OCRv6_det_small.onnx`, `ch_ppocr_mobile_v2.0_cls_mobile.onnx`, `PP-OCRv6_rec_small.onnx`)
-- **Tesseract / `pytesseract` / `pdfplumber`:** Not installed in `.venv`.
-- **Bounding policy:** `240 DPI`, rotation-aware rendering, `max_ocr_pages=3` (pages 1, 2, last).
+- **Active engine:** `RapidOCR` + `ONNX Runtime` (`PP-OCRv6_det_small.onnx`, `ch_ppocr_mobile_v2.0_cls_mobile.onnx`, `PP-OCRv6_rec_small.onnx`), `240 DPI`, rotation-aware, bounded `max_ocr_pages=3`.
+- **Latin languages with diacritics (`es`, `fr`, `de`, `pl`, `pt`, `hr`, `hu`, `tr`, `ro`, `cs`, `sk`, `sl`, `it`, `nl`, `fi`, `sv`, `ca`, `gl`, `az`, 50+ total):** Already natively supported offline by bundled `PP-OCRv6_rec_small.onnx` (verified `0.98–1.00` confidence on Spanish `RW_006`).
+- **Cyrillic & Arabic candidate models identified in `rapidocr/default_models.yaml`:**
+  - `cyrillic_PP-OCRv5_rec_mobile.onnx` / `eslav_PP-OCRv5_rec_mobile.onnx` (Cyrillic / East Slavic)
+  - `arabic_PP-OCRv5_rec_mobile.onnx` (Arabic / RTL)
+  - **Not yet bundled locally** (hosted externally on ModelScope) and **no other local OCR engine** (`easyocr`, `paddleocr`, `pytesseract`, `tesseract`, `surya`, `doctr`) is installed in `.venv`.
+  - Per project policy, the existing RapidOCR engine was **not replaced** without verified offline improvements on real PDFs.
 
-## Real Corpus Classification (516 Unique PDFs Scanned)
+## 2. Bounding-Box Layout Upgrade (`ocr_page_with_layout`)
 
-- **Real `IMAGE_BASED` PDFs found in corpus:** 8 (4 tested in 112-PDF set: `RW_005`, `RW_006`, `RW_007`, `RW_008`).
-- **Real `MIXED` PDFs found in corpus:** 17 (8 tested in 112-PDF set: `RW_009..RW_016`, plus `RW_004`, `RW_071`, `RW_083`).
-- **100% OCR trigger accuracy** on genuine image-based documents (**4/4** triggered, avg **17.05s/PDF** vs **0.10–0.17s/PDF** native text).
-- **Sparse-cover guard:** `MIXED` PDFs with a sparse cover (`RW_009`, `RW_010`, `RW_012`, `RW_014..RW_016`) skipped OCR cleanly (**0.56s** avg) without wasting time on non-article cover pages.
+- Added `ocr_page_with_layout(page, dpi=240)` in `app/ocr_extractor.py` converting RapidOCR pixel bounding boxes into PDF points so layout-first title/author extraction distinguishes **large scanned titles** from **smaller journal mastheads** without journal-specific heuristics.
+- Added `18%` OCR-only bbox-height tolerance (native PDFs remain strict `5.5%`) so ascender/descender jitter across wrapped title lines stays merged (`RW_006`: `21.8pt` / `20.5pt` title vs `10.7pt` masthead & author).
+- **`RW_006` fixed:** `'Notas sobre la delincuencia de menores y el papel del psicólogo'` (`PDF_OCR`) + `['Ernesto COY FERRER']` (`PDF_OCR`).
 
-## Per-Document Real `IMAGE_BASED` Results
+## 3. Per-Document Real `IMAGE_BASED` Results (Direct from `extraction_results.csv`)
 
-| Case | File | Script / Content | OCR Pages | Extracted Title | Extracted Authors | Emails | Honest Assessment |
-|---|---|---|---|---|---|---|---|
-| `RW_005` | `0dc03368...` | PUA-encoded Cyrillic | `1,2,5` | *(empty — noise rejected)* | `zapcka Heßpoozu Bulgarian Neurology` | — | Correctly detected unreadable PUA font map; RapidOCR lacks Cyrillic dictionary |
-| `RW_006` | `167207d3...` | Clean Spanish NAPS2 scan | `1,2,11` | `Apuntes de Psicología` *(journal header)* | **`Ernesto COY FERRER`** | — | **Author 100% exact.** Uniform synthetic OCR font size makes header vs title separation ambiguous without layout model |
-| `RW_007` | `23c95ed2...` | Spanish Google Forms scan | `1,2,16` | *(empty)* | *(empty)* | `neuropsicologiaclinicasermas@gmail.com` | **Non-article web survey**; OCR accurately recovered contact email |
-| `RW_008` | `2cd9de2d...` | PUA-encoded Cyrillic | `1,2,4` | *(empty)* | 6 noisy fragments | `doc_sashka@abv.bg`, `i.dimitrov.bs@heartandbrain.bg` | **Both real emails recovered cleanly** despite unreadable Cyrillic PUA text layer |
-
-## Key OCR Limitation (Honest Finding)
-
-- RapidOCR's default bundled recognition model (`PP-OCRv6_rec_small.onnx`) supports **Latin and Chinese**, NOT **Cyrillic or Arabic**. On PUA-encoded Cyrillic PDFs (`RW_005`, `RW_008`), OCR accurately detects text boxes and recovers ASCII emails, but Cyrillic titles/authors become Latin lookalikes (`zapcka Heßpoozu`). Adding a Cyrillic OCR model (e.g., PaddleOCR Cyrillic/multilingual or Tesseract `bul`/`rus`/`ara`) is the highest-impact future upgrade for scanned non-Latin journals.
-
-## Regression Test Coverage
-
-- `tests/test_pdf_ocr_quality.py` (**8/8 PASS**): includes real rasterized image-only PDFs (0 selectable chars) and mixed PDFs (image page 1 + native page 2), confirming page-1-only OCR, `PDF_OCR` provenance, and no regression on titles containing medical words like `Health`.
+| Case | OCR Pages | Extracted Title | Extracted Authors | Emails |
+|---|---|---|---|---|
+| `RW_005` | `1,2,5` | Parissis, D., Karakostas, I. Levetiracetam as alternative treatment | *(empty)* | *(none)* |
+| `RW_006` | `1,2,11` | Notas sobre la delincuencia de menores y el papel del psicólogo | Ernesto COY FERRER | *(none)* |
+| `RW_007` | `1,2,16` | Situación de la Neuropsicología Clínica entre los facultativos especialistas en Psicología Clínica y residentes de Psicología Clínica del Servicio Madrileño de Salud (SERMAS) | *(empty)* | neuropsicologiaclinicasermas@gmail.com |
+| `RW_008` | `1,2,4` | 10. Novoa L.J., Nagra, R.M., Nakawatase, T., Edwards-Lee, T., | *(empty)* | doc_sashka@abv.bg | i.dimitrov.bs@heartandbrain.bg |

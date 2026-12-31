@@ -519,7 +519,13 @@ def _fold_ascii(value: str, transliterate_umlauts: bool = False) -> str:
 
 
 def _name_key(value: str) -> str:
-    return _fold_ascii(value, transliterate_umlauts=False)
+    ascii_key = _fold_ascii(value, transliterate_umlauts=False)
+    if ascii_key:
+        return ascii_key
+    # Preserve non-Latin scripts (Cyrillic, Greek, Arabic, Hebrew, Thai, CJK)
+    # so non-Latin authors are never silently dropped during deduplication.
+    norm = unicodedata.normalize("NFC", _clean(value).casefold())
+    return " ".join(re.findall(r"[^\W_]+", norm, flags=re.UNICODE))
 
 
 def _name_variants(value: str) -> list[str]:
@@ -680,6 +686,36 @@ def _email_local_match_score(author_name: str, email: str) -> float:
                     rest = local_compact[len(first[0] + stem):]
                     if rest.isdigit():
                         best = max(best, 0.78)
+
+        # Surname + trailing initial(s): e.g., kondybayeva.a@ -> Aida Kondybayeva
+        if local_tokens:
+            for sur in surnames:
+                if len(sur) < 4:
+                    continue
+                if sur in local_tokens:
+                    idx_tok = local_tokens.index(sur)
+                    if idx_tok + 1 < len(local_tokens):
+                        nxt_tok = local_tokens[idx_tok + 1]
+                        if nxt_tok == first[0] or (len(parts) >= 3 and nxt_tok == "".join(p[0] for p in parts[:-1])):
+                            best = max(best, 0.82 if sur == primary_surname else 0.78)
+                    elif idx_tok == 1 and local_tokens[0] == first[0]:
+                        best = max(best, 0.82 if sur == primary_surname else 0.78)
+
+        # Conservative single-vowel transliteration tolerance for long surnames
+        # paired with exact first initial (e.g., ikerimova1@ -> Ilhama M. Karimova).
+        if len(primary_surname) >= 7:
+            for tok in local_tokens:
+                if len(tok) == len(primary_surname) + 1 and tok.startswith(first[0]):
+                    cand_sur = tok[1:]
+                elif len(tok) == len(primary_surname) and local_compact.startswith(first[0] + tok):
+                    cand_sur = tok
+                else:
+                    continue
+                diffs = [
+                    (a, b) for a, b in zip(cand_sur, primary_surname) if a != b
+                ]
+                if len(diffs) == 1 and set(diffs[0]).issubset({"a", "e", "i", "o", "u", "y"}):
+                    best = max(best, 0.80)
 
         # Surname-only exact token when no other candidate exists (lower weight)
         if local_tokens and primary_surname in local_tokens and len(primary_surname) >= 5:
@@ -855,6 +891,43 @@ def build_author_email_records(
                 starred[0]["email"] = email
                 starred[0]["email_match_source"] = f"correspondence_asterisk:{ev_src}"
                 starred[0]["email_match_confidence"] = 0.97
+                assigned_emails.add(email)
+                break
+
+    # Priority 2c: Explicit trailing parenthesized author initials directly after
+    # an email (common in MDPI: "mustafaayidil@hotmail.com (M.A.)").
+    # Assigns ONLY when EXACTLY ONE unassigned author matches the initials.
+    assigned_emails = {a["email"] for a in authors if a.get("email")}
+    for email in all_emails:
+        if email in assigned_emails:
+            continue
+        for item in evidence_by_email.get(email, []):
+            hay = f"{item.get('line_text') or ''} {item.get('context') or ''}"
+            m = re.search(rf"{re.escape(email)}\s*\(([^)]{{2,16}})\)", hay, re.IGNORECASE)
+            if not m:
+                continue
+            raw_inits = m.group(1).strip()
+            init_parts = [
+                _fold_ascii(tok) for tok in re.split(r"[.\s]+", raw_inits) if tok.strip()
+            ]
+            if not (2 <= len(init_parts) <= 4) or not all(len(t) == 1 and t.isalpha() for t in init_parts):
+                continue
+            matches: list[dict] = []
+            for author in authors:
+                if author.get("email"):
+                    continue
+                ap = _significant_parts(author["name"])
+                if len(ap) < 2:
+                    continue
+                full_inits = [p[0] for p in ap]
+                fl_inits = [ap[0][0], ap[-1][0]]
+                if init_parts == full_inits or init_parts == fl_inits:
+                    matches.append(author)
+            if len(matches) == 1:
+                ev_src = item.get("source") or "text_context"
+                matches[0]["email"] = email
+                matches[0]["email_match_source"] = f"parenthesized_initials:{ev_src}"
+                matches[0]["email_match_confidence"] = 0.94
                 assigned_emails.add(email)
                 break
 
@@ -1040,6 +1113,15 @@ def build_author_email_records(
                 seg = _clean(item.get("before_segment"))
                 if seg and _name_in_text_score(author["name"], seg) >= 0.94:
                     matched_owners.append((0.94, author))
+                    break
+                bctx = _clean(item.get("before_context") or item.get("context"))
+                if (
+                    item.get("is_correspondence_labeled")
+                    and bctx
+                    and _name_in_text_score(author["name"], bctx) >= 0.92
+                    and _email_local_match_score(author["name"], email) >= 0.78
+                ):
+                    matched_owners.append((0.90, author))
                     break
         if len(matched_owners) == 1:
             owner = matched_owners[0][1]
