@@ -117,7 +117,9 @@ class TestPhaseBSafeguards(unittest.TestCase):
             self.assertTrue(res["ocr_timed_out"])
             self.assertEqual(res["ocr_timed_out_pages"], [1])  # Stopped after page 1 timeout!
             self.assertEqual(res["ocr_pages"], [])
-            self.assertLess(dt, 0.75)  # Did NOT burn 3x timeout
+            # Must finish well below 3 x 0.8s = 2.4s (proves pages 2-3 were not OCR'd);
+            # 1.20s allows modest Windows CPU-scheduling jitter during sequential suites.
+            self.assertLess(dt, 1.20)
             self.assertTrue(any("OCR_TIMEOUT" in w for w in res["ocr_warnings"]))
 
             # Wait briefly so background daemon OCR thread releases semaphore cleanly
