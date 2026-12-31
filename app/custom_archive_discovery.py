@@ -36,7 +36,7 @@ NON_ARTICLE_PATH_RE = re.compile(
 DIRECT_PDF_SKIP_RE = re.compile(
     r"(?i)(?:gdpr|privacy|guideline|instruction|brochure|flyer|poster|cover|toc|contents|"
     r"template|copyright|ethics|author-?form|policy|editorial-?board|masthead|"
-    r"adatkezelesi|szerkesztoilevel|editor[-_]?s?[-_]?letter)"
+    r"adatkezelesi|szerkesztoilevel|editor[-_]?s?[-_]?letter|appendix)"
 )
 
 ARCHIVE_LINK_RE = re.compile(

@@ -273,9 +273,13 @@ class FirebaseStore:
         pdf_record = dict(pdf_record)
         article = dict(article)
 
-        # PDFs remain on the local machine.
-        pdf_record["storage_status"] = "LOCAL_ONLY"
-        pdf_record["local_path"] = str(pdf_path)
+        # PDFs remain on the local machine; metadata-only records carry null local_path.
+        if pdf_path is None:
+            pdf_record["storage_status"] = "METADATA_ONLY"
+            pdf_record["local_path"] = None
+        else:
+            pdf_record["storage_status"] = "LOCAL_ONLY"
+            pdf_record["local_path"] = str(pdf_path)
         pdf_record["storage_path"] = None
         pdf_record["storage_uri"] = None
 
@@ -294,7 +298,17 @@ class FirebaseStore:
             existing_article = None
 
         if existing_article:
-            for field_name in ("title", "doi", "keyword", "publication_year", "document_type", "corresponding_author", "corresponding_email"):
+            for field_name in (
+                "title",
+                "title_source",
+                "author_source",
+                "doi",
+                "keyword",
+                "publication_year",
+                "document_type",
+                "corresponding_author",
+                "corresponding_email",
+            ):
                 new_val = article.get(field_name)
                 old_val = existing_article.get(field_name)
                 if (new_val is None or new_val == "") and old_val:

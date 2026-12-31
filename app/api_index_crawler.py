@@ -151,13 +151,25 @@ class ApiIndexCrawler:
                 return
             seen_article_ids.add(article_id)
             journal_id = _stable_id(rec.get("source_name") or "api_literature_index")
-            pdf_id = _stable_id(rec.get("pdf_url") or article_id)
+            pdf_info = rec.get("pdf_info") or {}
+            local_pdf = rec.get("local_pdf_path") or pdf_info.get("local_path")
+            pdf_path_obj = Path(local_pdf) if local_pdf else None
+            sha256_val = pdf_info.get("sha256")
+            size_bytes = pdf_info.get("size_bytes")
+            if pdf_path_obj is not None and pdf_path_obj.is_file():
+                if size_bytes is None:
+                    size_bytes = pdf_path_obj.stat().st_size
+                if not sha256_val:
+                    sha256_val = hashlib.sha256(pdf_path_obj.read_bytes()).hexdigest()
+            pdf_id = sha256_val or _stable_id(rec.get("pdf_url") or article_id)
             store.save_pdf_and_records(
-                None,
+                pdf_path_obj,
                 {
                     "pdf_id": pdf_id,
                     "article_id": article_id,
                     "source_pdf_url": rec.get("pdf_url"),
+                    "sha256": sha256_val,
+                    "size_bytes": size_bytes,
                     "platform": "api_literature_index",
                     "downloaded_at": _utcnow(),
                 },

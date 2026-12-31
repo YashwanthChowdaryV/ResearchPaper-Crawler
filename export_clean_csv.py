@@ -101,6 +101,29 @@ def _fetch_all(collection: str) -> list[dict[str, Any]]:
             return docs
 
 
+_STRUCTURED_EMAIL_SOURCE_TOKENS = (
+    "JATS",
+    "XML",
+    "CROSSREF",
+    "EUROPE_PMC",
+    "PUBMED",
+    "OPENALEX",
+    "ARXIV",
+    "ZENODO",
+    "HAL",
+    "JS_JSON_API",
+    "API",
+)
+
+
+def _is_structured_source(source_val: str | None) -> bool:
+    """Return True when provenance originates from structured JATS/XML/API metadata."""
+    up = (source_val or "").strip().upper()
+    if not up or up.startswith(("PDF", "LEGACY")):
+        return False
+    return any(tok in up for tok in _STRUCTURED_EMAIL_SOURCE_TOKENS)
+
+
 def _clean_email_list(raw_emails: list[str] | None, journal_domain: str | None) -> tuple[list[str], list[str]]:
     clean: list[str] = []
     editorial: list[str] = []
@@ -248,13 +271,17 @@ def build_clean_rows(
                 clean_art_emails, _ = _clean_email_list(ev["emails"], journal_domain=journal_domain)
                 clean_set = set(clean_art_emails)
                 if clean_set:
-                    # Drop any legacy author email that doesn't actually exist in the clean PDF.
+                    # Drop legacy/PDF-only author emails absent from clean PDF extraction,
+                    # while protecting verified structured JATS/XML/API-sourced author emails.
                     for ma in merged_authors:
                         em = (ma.get("email") or "").strip().lower()
-                        if em and em not in clean_set:
-                            ma["email"] = None
-                            ma["email_match_confidence"] = None
-                            ma["email_match_source"] = None
+                        if not em or em in clean_set:
+                            continue
+                        if _is_structured_source(ma.get("email_match_source")) or _is_structured_source(ma.get("source")):
+                            continue
+                        ma["email"] = None
+                        ma["email_match_confidence"] = None
+                        ma["email_match_source"] = None
                 if merged_authors and clean_art_emails:
                     rebuilt = build_author_email_records(
                         author_values=[a["name"] for a in merged_authors],
@@ -274,8 +301,18 @@ def build_clean_rows(
                             ma["email_match_source"] = rb.get("email_match_source")
                     merged_authors = deduplicate_author_records(merged_authors)
                     article_emails = list(dict.fromkeys(clean_art_emails))
+                    if _is_structured_source(art.get("title_source")):
+                        clean_stored, _ = _clean_email_list(stored_emails, journal_domain=journal_domain)
+                        for sem in clean_stored:
+                            if sem not in article_emails:
+                                article_emails.append(sem)
                 elif clean_art_emails:
                     article_emails = clean_art_emails
+                    if _is_structured_source(art.get("title_source")):
+                        clean_stored, _ = _clean_email_list(stored_emails, journal_domain=journal_domain)
+                        for sem in clean_stored:
+                            if sem not in article_emails:
+                                article_emails.append(sem)
                 else:
                     article_emails, _ = _clean_email_list(stored_emails, journal_domain=journal_domain)
             except Exception:
