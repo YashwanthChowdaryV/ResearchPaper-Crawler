@@ -1,0 +1,181 @@
+{
+  "SITE_002": {
+    "sample_authors": [
+      "Maria Kasierska",
+      "Julia Suwalska",
+      "Gabriela Kozioł",
+      "Karol Dybowski",
+      "Sławomir Tobis"
+    ],
+    "sample_emails": [
+      "maria.napierala@op.pl"
+    ],
+    "sample_urls": [
+      "https://www.termedia.pl/Association-of-resilience-and-coping-strategies-with-mental-health-a-survey-of-Polish-residents-during-the-war-in-Ukraine,46,56070,1,1.html"
+    ]
+  },
+  "SITE_032": {
+    "sample_authors": [
+      "Kahina MEKHZEM",
+      "Florentina MOGONEA",
+      "Gisèle Mirabelle Céphanie PIEBOP"
+    ],
+    "sample_emails": [
+      "kahina.mekhzem@univ-bejaia.dz",
+      "florentina.mogonea@edu.ucv.ro"
+    ],
+    "sample_urls": [
+      "https://aucpp.ro/wp-content/uploads/2025/06/17.MOGONEA_F_AUC_PP_2025_no_47_issue_1_pp_229-238.pdf",
+      "https://aucpp.ro/wp-content/uploads/2026/06/13.MEKHZEM_K_AUC_PP_2026_no_48_issue_1_pp_173-187.pdf",
+      "https://aucpp.ro/wp-content/uploads/2025/06/23.PIEBOP_GMC_AUC_PP_2025_no_47_issue_1_pp_307-321.pdf"
+    ]
+  },
+  "SITE_034": {
+    "sample_authors": [
+      "Septi Handayani"
+    ],
+    "sample_emails": [
+      "nawan@med.upr.ac.id"
+    ],
+    "sample_urls": [
+      "https://www.southsudanmedicaljournal.com/archive/august-2026/environmental-health-risks-associated-with-open-dumping-practices-in-central-kalimantan-indonesia-an-observational-study.html"
+    ]
+  },
+  "SITE_044": {
+    "sample_authors": [
+      "Aleksandra Ovuka"
+    ],
+    "sample_emails": [
+      "aleksandraovuka95@gmail.com"
+    ],
+    "sample_urls": [
+      "https://insights.eaipp.org/en/arhiva/2-2025/3"
+    ]
+  },
+  "SITE_068": {
+    "sample_authors": [
+      "Frączek-Szczepkowska, Anna",
+      "Winczewska-Wiktor, Anna",
+      "Komasińska-Piotrowska, Paulina",
+      "Gajewska, Ewa",
+      "Steinborn, Barbara"
+    ],
+    "sample_emails": [],
+    "sample_urls": [
+      "https://journals.viamedica.pl/child_neurology/article/view/98939",
+      "https://journals.viamedica.pl/child_neurology/article/view/98938",
+      "https://journals.viamedica.pl/child_neurology/article/view/100564",
+      "https://journals.viamedica.pl/child_neurology/article/view/98940",
+      "https://journals.viamedica.pl/child_neurology/article/view/104686"
+    ]
+  },
+  "SITE_069": {
+    "sample_authors": [],
+    "sample_emails": [],
+    "sample_urls": []
+  },
+  "SITE_026": {
+    "sample_authors": [
+      "Anastasia Kozyreva",
+      "Laura Smillie",
+      "Stephan Lewandowsky",
+      "Florian G. Kaiser",
+      "Mark Wilson"
+    ],
+    "sample_emails": [
+      "florian.kaiser@ovgu.de",
+      "markw@berkeley.edu",
+      "vera.araujo-soares@newcastle.ac.uk"
+    ],
+    "sample_urls": [
+      "https://europepmc.org/article/PMC/6727632",
+      "https://europepmc.org/article/PMC/7039345",
+      "https://europepmc.org/article/PMC/7615323"
+    ]
+  },
+  "SITE_036": {
+    "sample_authors": [
+      "Melea B. Manahan",
+      "Ivan Aikon Ignacio",
+      "Janelle D. Tolentino",
+      "Heart G. Viloria",
+      "Maria Rosario I. Bulanan"
+    ],
+    "sample_emails": [],
+    "sample_urls": [
+      "https://najp.us/article/172662-a-nationally-validated-mental-health-self-efficacy-scale-for-filipino-college-students-psychometric-evaluation",
+      "https://najp.us/article/173819-remote-work-and-mental-health-a-focused-review-of-anxiety-and-depression",
+      "https://najp.us/article/176772-neuroticism-family-support-and-mental-health-among-filipino-college-students-from-non-traditional-families",
+      "https://najp.us/article/173266-psychological-safety-and-employee-mental-health-a-systematic-literature-review-of-risks-protection-and-outcomes-2015-2025"
+    ]
+  },
+  "SITE_042": {
+    "sample_authors": [],
+    "sample_emails": [],
+    "sample_urls": []
+  },
+  "SITE_047": {
+    "sample_authors": [],
+    "sample_emails": [],
+    "sample_urls": [
+      "https://www.therapyroute.com/articles/suicide",
+      "https://www.therapyroute.com/articles/glossary",
+      "https://www.therapyroute.com/articles/mental-health",
+      "https://www.therapyroute.com/article/mental-health-licensing-regulation-in-australia-2025-guide-by-therapyroute",
+      "https://www.therapyroute.com/article/ambulance-emergency-numbers-worldwide-list-by-therapyroute"
+    ]
+  },
+  "SITE_004": {
+    "sample_authors": [
+      "Diana García Dilba",
+      "Alejandro Castro Solano",
+      "Gökçe Kavak Sinanoğlu",
+      "Sezin Ateş",
+      "Olena V. Zavhorodnia"
+    ],
+    "sample_emails": [
+      "alejandro.castrosolano@gmail.com",
+      "drgokcecicek@gmail.com",
+      "m.shepelyova@gmail.com"
+    ],
+    "sample_urls": [
+      "https://ejop.psychopen.eu/index.php/ejop/article/view/17767",
+      "https://ejop.psychopen.eu/index.php/ejop/article/view/15589",
+      "https://ejop.psychopen.eu/index.php/ejop/article/view/18653"
+    ]
+  },
+  "LIVE_P4_MEDRXIV": {
+    "sample_authors": [
+      "Luo L",
+      "Cummins N",
+      "Michelini G",
+      "Wise T",
+      "Iniesta R"
+    ],
+    "sample_emails": [],
+    "sample_urls": [
+      "https://doi.org/10.64898/2026.12.16.26370645",
+      "https://doi.org/10.64898/2026.12.08.26369838",
+      "https://doi.org/10.64898/2026.07.20.26358460",
+      "https://doi.org/10.64898/2026.07.13.26357465",
+      "https://doi.org/10.64898/2026.11.20.26368571"
+    ]
+  },
+  "LIVE_P5_EUROPEPMC": {
+    "sample_authors": [
+      "Poothuvallil GS",
+      "Manayath D",
+      "G R",
+      "The Lancet Planetary Health",
+      "Scheunemann A"
+    ],
+    "sample_emails": [],
+    "sample_urls": [
+      "https://doi.org/10.1016/j.lanplh.2026.101589",
+      "https://doi.org/10.1111/1467-9566.70311",
+      "https://doi.org/10.1177/10783903261511538",
+      "https://doi.org/10.3389/fdgth.2026.1993874",
+      "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC13856948/?tool=EBI"
+    ]
+  }
+}

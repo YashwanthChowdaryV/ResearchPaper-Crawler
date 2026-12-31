@@ -21,6 +21,8 @@ data/repository_profiles.json
 data/pdfs/*.pdf
 data/repository_pdfs/*.pdf
 data/api_index_pdfs/*.pdf
+data/bulk_validation_pdfs/
+input_workbooks/
 .pytest_cache/
 .mypy_cache/
 .idea/
