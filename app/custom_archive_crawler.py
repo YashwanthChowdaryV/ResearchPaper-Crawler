@@ -338,13 +338,24 @@ class CustomArchiveCrawler:
         for attempt in range(3):
             try:
                 await asyncio.sleep(self.delay)
-                resp = await self.client.get(url)
+                if attempt == 0:
+                    resp = await self.client.get(url)
+                else:
+                    # Retry with honest crawler User-Agent + Connection: close when a
+                    # server drops persistent keep-alive connections or rejects the default
+                    # header set (e.g. SITE_048 cliospsyche.org). Never bypasses anti-bot gates.
+                    async with httpx.AsyncClient(
+                        headers={"User-Agent": settings.user_agent, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Connection": "close"},
+                        timeout=self.timeout,
+                        follow_redirects=True,
+                    ) as fallback_client:
+                        resp = await fallback_client.get(url)
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                     wait_s = _retry_after_seconds(resp, float(2 ** attempt)) if resp.status_code in (429, 503) else float(2 ** attempt)
                     await asyncio.sleep(wait_s)
                     continue
                 return resp
-            except (httpx.TransportError, httpx.TimeoutException):
+            except (httpx.RemoteProtocolError, httpx.TransportError, httpx.TimeoutException):
                 if attempt == 2:
                     raise
                 await asyncio.sleep(2 ** attempt)
@@ -374,16 +385,31 @@ class CustomArchiveCrawler:
             return None
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
-        resp = await self._get(pdf_url)
-        content = resp.content or b""
-        if resp.status_code != 200 or b"%PDF-" not in content[:1024]:
+        assert self.client is not None
+        max_bytes = int(settings.max_pdf_bytes)
+        async with self.client.stream("GET", pdf_url) as resp:
+            if resp.status_code != 200:
+                return None
+            raw_cl = resp.headers.get("content-length")
+            if raw_cl and raw_cl.isdigit() and int(raw_cl) > max_bytes:
+                raise ValueError(f"PDF_TOO_LARGE: Content-Length {int(raw_cl)} exceeds limit {max_bytes}")
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.aiter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"PDF_TOO_LARGE: stream exceeded limit {max_bytes}")
+                chunks.append(chunk)
+            content = b"".join(chunks)
+            final_url = str(resp.url)
+        if b"%PDF-" not in content[:1024]:
             return None
         digest = hashlib.sha256(content).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
         path = output_dir / f"{digest}.pdf"
         if not path.exists():
             path.write_bytes(content)
-        return {"path": path, "sha256": digest, "final_url": str(resp.url), "size_bytes": len(content)}
+        return {"path": path, "sha256": digest, "final_url": final_url, "size_bytes": len(content)}
 
     async def crawl(
         self,
@@ -401,6 +427,8 @@ class CustomArchiveCrawler:
             "pdf_candidates_found": 0,
             "pdf_downloaded": 0,
             "invalid_or_failed_pdfs": 0,
+            "pdf_timeouts": 0,
+            "pdf_too_large": 0,
             "keyword_matches": 0,
             "pdfs_checked_no_keyword_match": 0,
             "valid_titles": 0,
@@ -416,7 +444,7 @@ class CustomArchiveCrawler:
             home_resp = await self._get(start_url)
             diagnostics["pages_fetched"] += 1
         except Exception as exc:
-            fcat = classify_failure(error=exc)
+            fcat = "TRANSIENT_DISCONNECT" if isinstance(exc, httpx.RemoteProtocolError) else classify_failure(error=exc)
             diagnostics["failure_category"] = fcat
             diagnostics["errors"].append({"url": start_url, "error": str(exc)[:250], "failure_category": fcat})
             return self._empty_result(start_url, diagnostics)
@@ -459,16 +487,19 @@ class CustomArchiveCrawler:
         if adapter.direct_pdf_mode:
             pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
             diagnostics["pdf_candidates_found"] = len(pdf_entries)
+            max_pdf_attempts = max(max_pdf_limit * 2, max_pdf_limit)
+            attempts = 0
             for entry in pdf_entries:
                 if len(results) >= max_pdf_limit:
                     break
-                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
+                if download_pdfs and (diagnostics["pdf_downloaded"] >= max_pdf_limit or attempts >= max_pdf_attempts):
                     break
                 pdf_url = entry["pdf_url"]
                 canon_pdf = canonicalize_url(pdf_url)
                 if canon_pdf in seen_pdf_urls:
                     continue
                 seen_pdf_urls.add(canon_pdf)
+                attempts += 1
                 title_hint = entry.get("title_hint") or None
                 pdf_info = None
                 pdf_meta: dict[str, Any] = {}
@@ -477,12 +508,32 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await asyncio.wait_for(
+                                asyncio.to_thread(extract_pdf_metadata, pdf_info["path"], pdf_info["final_url"]),
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except asyncio.TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({
+                            "phase": "pdf_processing",
+                            "url": pdf_url,
+                            "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s",
+                            "failure_category": "TIMEOUT",
+                        })
+                        continue
+                    except ValueError as exc:
+                        if "PDF_TOO_LARGE" in str(exc):
+                            diagnostics["pdf_too_large"] += 1
+                        else:
+                            diagnostics["invalid_or_failed_pdfs"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
+                        continue
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
+                        continue
 
                 pdf_title = (pdf_meta.get("title") or "").strip() or None
                 # Avoid clearly truncated PDF titles when the archive row carries a much fuller title.
@@ -591,7 +642,10 @@ class CustomArchiveCrawler:
                     "pdf_downloaded": bool(pdf_info),
                 }
                 if kw_low:
-                    page_blob = " ".join(str(t) for t in (pdf_meta.get("page_texts") or [])[:3])
+                    page_blob = " ".join(
+                        (t.get("text", "") if isinstance(t, dict) else str(t))
+                        for t in (pdf_meta.get("page_texts") or [])[:3]
+                    )
                     hay = " ".join([
                         title or "",
                         title_hint or "",
@@ -1050,7 +1104,10 @@ class CustomArchiveCrawler:
                     "pdf_downloaded": bool(pdf_info),
                 }
                 if kw_low:
-                    page_blob = " ".join(str(t) for t in (pdf_meta.get("page_texts") or [])[:3])
+                    page_blob = " ".join(
+                        (t.get("text", "") if isinstance(t, dict) else str(t))
+                        for t in (pdf_meta.get("page_texts") or [])[:3]
+                    )
                     hay = " ".join([
                         title or "",
                         title_hint or "",

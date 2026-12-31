@@ -4,11 +4,23 @@ Uses RapidOCR + ONNX Runtime lazily. PyMuPDF remains the primary extractor.
 """
 from __future__ import annotations
 
-from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import re
+import threading
+import time
 from typing import Any
 
 import fitz
+
+from app.config import settings
+
+# Thread-safe lazy singleton for RapidOCR ONNX Runtime sessions so repeated
+# calls reuse warm sessions without paying cold-init overhead per PDF.
+_ENGINE_LOCK = threading.Lock()
+_ENGINE_INSTANCE: Any = None
+_OCR_EXECUTOR: ThreadPoolExecutor | None = None
+_OCR_EXECUTOR_LOCK = threading.Lock()
+_OCR_EXECUTION_SEM = threading.Semaphore(1)
 
 # Known safe email punctuation corruptions produced by OCR on dense 6-8pt footnotes.
 _OCR_COMMA_TLD_RE = re.compile(
@@ -109,14 +121,90 @@ def select_ocr_candidate_indices(num_pages: int, max_ocr_pages: int = 3) -> list
     return sorted(seen)
 
 
-@lru_cache(maxsize=1)
 def _get_engine():
-    from rapidocr import RapidOCR
-    return RapidOCR()
+    global _ENGINE_INSTANCE
+    if _ENGINE_INSTANCE is not None:
+        return _ENGINE_INSTANCE
+    with _ENGINE_LOCK:
+        if _ENGINE_INSTANCE is None:
+            from rapidocr import RapidOCR
+            _ENGINE_INSTANCE = RapidOCR()
+    return _ENGINE_INSTANCE
 
 
-def ocr_page_with_layout(page: fitz.Page, dpi: int = 240) -> tuple[str, list[dict[str, Any]]]:
-    """Render one PDF page (normalizing rotation) and return (text, layout_lines).
+def warm_ocr_engine() -> bool:
+    """Pre-initialize the shared RapidOCR engine once for batch runs."""
+    try:
+        _get_engine()
+        return True
+    except Exception:
+        return False
+
+
+def _get_ocr_executor() -> ThreadPoolExecutor:
+    global _OCR_EXECUTOR
+    if _OCR_EXECUTOR is None:
+        with _OCR_EXECUTOR_LOCK:
+            if _OCR_EXECUTOR is None:
+                _OCR_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="ocr-worker",
+                )
+    return _OCR_EXECUTOR
+
+
+def compute_safe_ocr_scale(
+    width_pt: float,
+    height_pt: float,
+    dpi: int | None = None,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
+) -> tuple[float, bool]:
+    """Compute a memory-safe raster scale for a PDF page.
+
+    Returns ``(scale, was_downscaled)``. Preserves full target DPI for normal
+    academic pages while clamping oversized scans/posters so RAM and CPU stay bounded.
+    """
+    target_dpi = int(dpi if dpi is not None else settings.ocr_dpi)
+    dim_cap = int(max_dimension if max_dimension is not None else settings.ocr_max_raster_dimension)
+    pix_cap = int(max_pixels if max_pixels is not None else settings.ocr_max_pixels)
+
+    w_pt = max(float(width_pt or 0.0), 1.0)
+    h_pt = max(float(height_pt or 0.0), 1.0)
+    scale = target_dpi / 72.0
+    downscaled = False
+
+    w_px = w_pt * scale
+    h_px = h_pt * scale
+    max_side = max(w_px, h_px)
+    if dim_cap > 0 and max_side > dim_cap:
+        scale *= dim_cap / max_side
+        downscaled = True
+        w_px = w_pt * scale
+        h_px = h_pt * scale
+
+    area = w_px * h_px
+    if pix_cap > 0 and area > pix_cap:
+        scale *= (pix_cap / area) ** 0.5
+        downscaled = True
+
+    return max(scale, 0.25), downscaled
+
+
+def _run_engine_on_image(engine: Any, image: Any) -> Any:
+    return engine(image)
+
+
+def ocr_page_with_layout(
+    page: fitz.Page,
+    dpi: int | None = None,
+    *,
+    timeout_seconds: float | None = None,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Render one PDF page (rotation-aware, dimension-capped, timeout-bounded)
+    and return ``(text, layout_lines)``.
 
     Each layout line converts RapidOCR pixel bounding boxes into PDF points so
     layout-first title/author extraction can distinguish large scanned titles
@@ -124,20 +212,58 @@ def ocr_page_with_layout(page: fitz.Page, dpi: int = 240) -> tuple[str, list[dic
     """
     import numpy as np
 
-    engine = _get_engine()
-    scale = dpi / 72.0
+    target_dpi = int(dpi if dpi is not None else settings.ocr_dpi)
+    timeout_s = float(timeout_seconds if timeout_seconds is not None else settings.ocr_page_timeout_seconds)
+    if timeout_s <= 0:
+        raise TimeoutError("OCR timeout budget exhausted before page started.")
+
+    rect = page.rect
+    rotation = int(getattr(page, "rotation", 0) or 0)
+    eff_w = float(rect.height if rotation % 180 else rect.width)
+    eff_h = float(rect.width if rotation % 180 else rect.height)
+    scale, _ = compute_safe_ocr_scale(
+        eff_w,
+        eff_h,
+        dpi=target_dpi,
+        max_dimension=max_dimension,
+        max_pixels=max_pixels,
+    )
+
     # Honor page rotation metadata so rotated scanned pages render upright.
     matrix = fitz.Matrix(scale, scale)
-    if getattr(page, "rotation", 0):
-        matrix = matrix.prerotate(-int(page.rotation))
+    if rotation:
+        matrix = matrix.prerotate(-rotation)
     pix = page.get_pixmap(
         matrix=matrix,
         colorspace=fitz.csRGB,
         alpha=False,
     )
-    image = np.frombuffer(pix.samples, dtype=np.uint8)
+    image = np.frombuffer(pix.samples, dtype=np.uint8).copy()
     image = image.reshape(pix.height, pix.width, pix.n)
-    output = engine(image)
+    # Free PyMuPDF pixmap buffer immediately to keep peak RSS low.
+    del pix
+
+    engine = _get_engine()
+    t0 = time.monotonic()
+    acquired = _OCR_EXECUTION_SEM.acquire(timeout=timeout_s)
+    if not acquired:
+        raise TimeoutError(f"OCR worker busy; exceeded {timeout_s:.1f}s wait budget.")
+    remaining = max(0.05, timeout_s - (time.monotonic() - t0))
+
+    def _task():
+        try:
+            return _run_engine_on_image(engine, image)
+        finally:
+            _OCR_EXECUTION_SEM.release()
+
+    executor = _get_ocr_executor()
+    future = executor.submit(_task)
+    try:
+        output = future.result(timeout=remaining)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        raise TimeoutError(f"OCR page timed out after {timeout_s:.1f}s.") from exc
+
     raw_txts = getattr(output, "txts", None) or ()
     raw_boxes = getattr(output, "boxes", None)
     if raw_boxes is None:
@@ -179,22 +305,46 @@ def ocr_page_with_layout(page: fitz.Page, dpi: int = 240) -> tuple[str, list[dic
     return "\n".join(text_lines), layout_lines
 
 
-def ocr_page(page: fitz.Page, dpi: int = 240) -> str:
+def ocr_page(
+    page: fitz.Page,
+    dpi: int | None = None,
+    *,
+    timeout_seconds: float | None = None,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
+) -> str:
     """Render one PDF page (normalizing rotation) and return OCR text."""
-    raw_text, _ = ocr_page_with_layout(page, dpi=dpi)
+    raw_text, _ = ocr_page_with_layout(
+        page,
+        dpi=dpi,
+        timeout_seconds=timeout_seconds,
+        max_dimension=max_dimension,
+        max_pixels=max_pixels,
+    )
     return raw_text
 
 
 def extract_page_texts(
     document: fitz.Document,
-    dpi: int = 240,
+    dpi: int | None = None,
     max_ocr_pages: int = 3,
+    *,
+    page_timeout_seconds: float | None = None,
+    pdf_timeout_seconds: float | None = None,
+    max_dimension: int | None = None,
+    max_pixels: int | None = None,
 ) -> dict[str, Any]:
     """Return per-page text, PDF type, OCR diagnostics and page numbers using bounded OCR."""
     page_texts: list[dict[str, Any]] = []
     ocr_pages: list[int] = []
+    ocr_timed_out_pages: list[int] = []
     warnings: list[str] = []
     ocr_available: bool | None = None
+    ocr_timed_out = False
+
+    page_budget = float(page_timeout_seconds if page_timeout_seconds is not None else settings.ocr_page_timeout_seconds)
+    pdf_budget = float(pdf_timeout_seconds if pdf_timeout_seconds is not None else settings.ocr_pdf_timeout_seconds)
+    pdf_start = time.monotonic()
 
     num_pages = len(document)
     target_ocr_indices = set(select_ocr_candidate_indices(num_pages, max_ocr_pages=max_ocr_pages))
@@ -206,19 +356,39 @@ def extract_page_texts(
         source = "pymupdf"
 
         if not is_text_usable(native_text) and idx in target_ocr_indices:
-            try:
-                ocr_text = ocr_page(page, dpi=dpi)
-                ocr_available = True
-                if len(ocr_text.strip()) > len(native_text.strip()) and ocr_text.strip():
-                    selected_text = ocr_text
-                    source = "rapidocr"
-                    ocr_pages.append(page_number)
-            except Exception as exc:
-                if ocr_available is None:
-                    ocr_available = False
-                warnings.append(
-                    f"OCR failed on page {page_number}: {type(exc).__name__}: {str(exc)[:180]}"
-                )
+            if ocr_timed_out:
+                warnings.append(f"OCR skipped on page {page_number}: prior PDF OCR timeout.")
+            else:
+                remaining_pdf = pdf_budget - (time.monotonic() - pdf_start)
+                if remaining_pdf <= 0.1:
+                    ocr_timed_out = True
+                    ocr_timed_out_pages.append(page_number)
+                    warnings.append(f"OCR_TIMEOUT: PDF OCR budget ({pdf_budget:.1f}s) exhausted before page {page_number}.")
+                else:
+                    effective_timeout = min(page_budget, remaining_pdf)
+                    try:
+                        ocr_text = ocr_page(
+                            page,
+                            dpi=dpi,
+                            timeout_seconds=effective_timeout,
+                            max_dimension=max_dimension,
+                            max_pixels=max_pixels,
+                        )
+                        ocr_available = True
+                        if len(ocr_text.strip()) > len(native_text.strip()) and ocr_text.strip():
+                            selected_text = ocr_text
+                            source = "rapidocr"
+                            ocr_pages.append(page_number)
+                    except TimeoutError as exc:
+                        ocr_timed_out = True
+                        ocr_timed_out_pages.append(page_number)
+                        warnings.append(f"OCR_TIMEOUT on page {page_number}: {str(exc)[:180]}")
+                    except Exception as exc:
+                        if ocr_available is None:
+                            ocr_available = False
+                        warnings.append(
+                            f"OCR failed on page {page_number}: {type(exc).__name__}: {str(exc)[:180]}"
+                        )
 
         page_texts.append({
             "page": page_number,
@@ -231,7 +401,10 @@ def extract_page_texts(
         "page_texts": page_texts,
         "pdf_type": classify_pdf_type(page_texts),
         "ocr_pages": ocr_pages,
+        "ocr_timed_out": ocr_timed_out,
+        "ocr_timed_out_pages": ocr_timed_out_pages,
         "ocr_attempted": bool(ocr_pages or warnings or ocr_available is not None),
         "ocr_available": ocr_available,
+        "ocr_elapsed_seconds": round(time.monotonic() - pdf_start, 3),
         "ocr_warnings": warnings,
     }

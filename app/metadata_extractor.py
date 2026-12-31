@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from app.author_email_extractor import (
     extract_pdf_email_evidence,
 )
 from app.author_merger import is_bad_title, is_valid_author_display_name
+from app.config import settings
 from app.ocr_extractor import (
     classify_pdf_type,
     is_text_usable,
@@ -1377,6 +1379,11 @@ def extract_pdf_metadata(
         ocr_warnings: list[str] = []
         ocr_attempted = False
         ocr_available: bool | None = None
+        ocr_timed_out = False
+        ocr_timed_out_pages: list[int] = []
+        ocr_page_budget = float(settings.ocr_page_timeout_seconds)
+        ocr_pdf_budget = float(settings.ocr_pdf_timeout_seconds)
+        ocr_start = time.monotonic()
 
         # Single-pass native text extraction in reading order.
         for page_number, page in enumerate(document, start=1):
@@ -1404,7 +1411,10 @@ def extract_pdf_metadata(
             if not is_text_usable(page_texts[0]["text"]) and document[0].get_images():
                 ocr_attempted = True
                 try:
-                    ocr_text, ocr_lines = ocr_page_with_layout(document[0])
+                    ocr_text, ocr_lines = ocr_page_with_layout(
+                        document[0],
+                        timeout_seconds=min(ocr_page_budget, max(0.1, ocr_pdf_budget - (time.monotonic() - ocr_start))),
+                    )
                     ocr_available = True
                     if ocr_text.strip():
                         page_texts[0]["text"] = ocr_text
@@ -1414,6 +1424,10 @@ def extract_pdf_metadata(
                         content_lines = ocr_lines or _lines_from_ocr_text(ocr_text)
                         content_page_height = float(document[0].rect.height)
                         content_page_width = float(document[0].rect.width)
+                except TimeoutError as exc:
+                    ocr_timed_out = True
+                    ocr_timed_out_pages.append(1)
+                    ocr_warnings.append(f"OCR_TIMEOUT on page 1: {str(exc)[:180]}")
                 except Exception as exc:
                     if ocr_available is None:
                         ocr_available = False
@@ -1447,14 +1461,30 @@ def extract_pdf_metadata(
             for idx in select_ocr_candidate_indices(num_pages, max_ocr_pages=3):
                 if is_text_usable(page_texts[idx]["text"]):
                     continue
+                if ocr_timed_out:
+                    ocr_warnings.append(f"OCR skipped on page {idx + 1}: prior PDF OCR timeout.")
+                    continue
+                remaining_pdf = ocr_pdf_budget - (time.monotonic() - ocr_start)
+                if remaining_pdf <= 0.1:
+                    ocr_timed_out = True
+                    ocr_timed_out_pages.append(idx + 1)
+                    ocr_warnings.append(f"OCR_TIMEOUT: PDF OCR budget ({ocr_pdf_budget:.1f}s) exhausted before page {idx + 1}.")
+                    continue
                 try:
-                    ocr_text, ocr_lines = ocr_page_with_layout(document[idx])
+                    ocr_text, ocr_lines = ocr_page_with_layout(
+                        document[idx],
+                        timeout_seconds=min(ocr_page_budget, remaining_pdf),
+                    )
                     ocr_available = True
                     if ocr_text.strip():
                         page_texts[idx]["text"] = ocr_text
                         page_texts[idx]["text_source"] = "rapidocr"
                         ocr_layout_by_idx[idx] = ocr_lines
                         ocr_pages.append(idx + 1)
+                except TimeoutError as exc:
+                    ocr_timed_out = True
+                    ocr_timed_out_pages.append(idx + 1)
+                    ocr_warnings.append(f"OCR_TIMEOUT on page {idx + 1}: {str(exc)[:180]}")
                 except Exception as exc:
                     if ocr_available is None:
                         ocr_available = False
@@ -1473,22 +1503,35 @@ def extract_pdf_metadata(
                 content_page_width = float(page.rect.width)
 
         # Per-page OCR for mixed PDFs where the selected front/content page itself lacks usable text.
-        if has_usable_front_page and not is_text_usable(page_texts[content_page_idx]["text"]):
+        if has_usable_front_page and not is_text_usable(page_texts[content_page_idx]["text"]) and not ocr_timed_out:
             ocr_attempted = True
-            try:
-                ocr_text, ocr_lines = ocr_page_with_layout(document[content_page_idx])
-                ocr_available = True
-                if ocr_text.strip():
-                    page_texts[content_page_idx]["text"] = ocr_text
-                    page_texts[content_page_idx]["text_source"] = "rapidocr"
-                    ocr_pages.append(content_page_idx + 1)
-                    content_lines = ocr_lines or _lines_from_ocr_text(ocr_text)
-            except Exception as exc:
-                if ocr_available is None:
-                    ocr_available = False
-                ocr_warnings.append(
-                    f"OCR failed on page {content_page_idx + 1}: {type(exc).__name__}: {str(exc)[:180]}"
-                )
+            remaining_pdf = ocr_pdf_budget - (time.monotonic() - ocr_start)
+            if remaining_pdf <= 0.1:
+                ocr_timed_out = True
+                ocr_timed_out_pages.append(content_page_idx + 1)
+                ocr_warnings.append(f"OCR_TIMEOUT: PDF OCR budget ({ocr_pdf_budget:.1f}s) exhausted before page {content_page_idx + 1}.")
+            else:
+                try:
+                    ocr_text, ocr_lines = ocr_page_with_layout(
+                        document[content_page_idx],
+                        timeout_seconds=min(ocr_page_budget, remaining_pdf),
+                    )
+                    ocr_available = True
+                    if ocr_text.strip():
+                        page_texts[content_page_idx]["text"] = ocr_text
+                        page_texts[content_page_idx]["text_source"] = "rapidocr"
+                        ocr_pages.append(content_page_idx + 1)
+                        content_lines = ocr_lines or _lines_from_ocr_text(ocr_text)
+                except TimeoutError as exc:
+                    ocr_timed_out = True
+                    ocr_timed_out_pages.append(content_page_idx + 1)
+                    ocr_warnings.append(f"OCR_TIMEOUT on page {content_page_idx + 1}: {str(exc)[:180]}")
+                except Exception as exc:
+                    if ocr_available is None:
+                        ocr_available = False
+                    ocr_warnings.append(
+                        f"OCR failed on page {content_page_idx + 1}: {type(exc).__name__}: {str(exc)[:180]}"
+                    )
 
         result["pdf_type"] = classify_pdf_type(page_texts)
 
@@ -1615,8 +1658,11 @@ def extract_pdf_metadata(
         result["text_length"] = len(full_text)
         result["page_texts"] = page_texts
         result["ocr_pages"] = ocr_pages
+        result["ocr_timed_out"] = ocr_timed_out
+        result["ocr_timed_out_pages"] = ocr_timed_out_pages
         result["ocr_attempted"] = ocr_attempted
         result["ocr_available"] = ocr_available
+        result["ocr_elapsed_seconds"] = round(time.monotonic() - ocr_start, 3) if ocr_attempted else 0.0
         result["warnings"].extend(ocr_warnings)
         result["extraction_status"] = "COMPLETED"
 
