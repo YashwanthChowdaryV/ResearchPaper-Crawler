@@ -139,15 +139,28 @@ def enrich_from_local_pdf(
     enable_ocr: bool = True,
     max_ocr_pages: int = 2,
 ) -> dict[str, Any]:
-    """Extract PDF metadata + selective RapidOCR fallback ONLY on scanned first pages."""
+    """Extract PDF metadata preserving real PDF_OCR provenance without double-running OCR."""
     p = Path(pdf_path)
     pm = extract_pdf_metadata(p, pdf_url=pdf_url)
+    pm_sources = pm.get("metadata_sources") or {}
+    pdf_title_src = pm_sources.get("title") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    pdf_author_src = pm_sources.get("authors") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    ocr_pages_done = list(pm.get("ocr_pages") or [])
+
+    api_title = (record.get("title") or "").strip()
+    pdf_title = (pm.get("title") or "").strip()
+    title_match: bool | None = None
+    if api_title and pdf_title:
+        ta = set(re.findall(r"[a-z0-9]{3,}", api_title.lower()))
+        tp = set(re.findall(r"[a-z0-9]{3,}", pdf_title.lower()))
+        title_match = bool(ta and tp and (len(ta & tp) / max(1, min(len(ta), len(tp)))) >= 0.6)
+
     if not record.get("title") and pm.get("title"):
         record["title"] = pm["title"]
-        record["title_source"] = "PDF_LAYOUT"
+        record["title_source"] = pdf_title_src
     if not record.get("authors") and pm.get("authors"):
-        record["authors"] = normalize_authors(pm["authors"], "PDF_LAYOUT")
-        record["author_source"] = "PDF_LAYOUT"
+        record["authors"] = normalize_authors(pm["authors"], pdf_author_src)
+        record["author_source"] = pdf_author_src
     if not record.get("doi") and pm.get("doi"):
         record["doi"] = pm["doi"]
     if pm.get("emails"):
@@ -157,12 +170,11 @@ def enrich_from_local_pdf(
             email_evidence=pm.get("email_evidence") or [],
             corresponding_author=pm.get("corresponding_author"),
             corresponding_email=pm.get("corresponding_email"),
-            source="PDF_CONTEXT",
+            source="PDF_OCR" if ocr_pages_done else "PDF_CONTEXT",
         )
 
-    # Selective OCR ONLY if native text on first pages is missing/unusable AND emails/title/authors still incomplete.
-    ocr_pages_done: list[int] = []
-    if enable_ocr and (not record.get("title") or not record.get("authors") or not record.get("emails")):
+    # Selective OCR ONLY if extract_pdf_metadata did NOT already OCR AND data is still incomplete.
+    if enable_ocr and not ocr_pages_done and (not record.get("title") or not record.get("authors") or not record.get("emails")):
         try:
             with fitz.open(p) as doc:
                 ocr_texts: list[str] = []
@@ -171,7 +183,7 @@ def enrich_from_local_pdf(
                     native = page.get_text("text", sort=True) or ""
                     if is_text_usable(native):
                         continue
-                    txt = ocr_page(page, dpi=190)
+                    txt = ocr_page(page, dpi=240)
                     if txt and txt.strip():
                         ocr_pages_done.append(idx + 1)
                         ocr_texts.append(txt)
@@ -187,18 +199,28 @@ def enrich_from_local_pdf(
                             record,
                             email_values=[e["email"] for e in clean_ev],
                             email_evidence=clean_ev,
-                            source="RAPIDOCR",
+                            source="PDF_OCR",
                         )
-                    record["ocr_pages"] = ocr_pages_done
-                    record.setdefault("metadata_provenance", {})["ocr_pages"] = ocr_pages_done
         except Exception as exc:
             record.setdefault("metadata_provenance", {})["ocr_warning"] = f"{type(exc).__name__}: {str(exc)[:140]}"
+
+    if ocr_pages_done:
+        record["ocr_pages"] = ocr_pages_done
+        record.setdefault("metadata_provenance", {})["ocr_pages"] = ocr_pages_done
+
+    record["pdf_verification"] = {
+        "pdf_type": pm.get("pdf_type") or "UNKNOWN",
+        "ocr_pages": ocr_pages_done,
+        "pdf_title_source": pdf_title_src if pdf_title else None,
+        "pdf_author_source": pdf_author_src if pm.get("authors") else None,
+        "pdf_title_matches_api": title_match,
+    }
 
     if record.get("extraction_status") != "FULL_JATS_XML":
         record["extraction_status"] = "FULL_PDF_OCR" if ocr_pages_done else "FULL_PDF"
     elif ocr_pages_done:
         record["extraction_status"] = "FULL_JATS_AND_OCR"
-    return {"ocr_pages": ocr_pages_done, "pdf_emails_found": len(pm.get("emails") or [])}
+    return {"ocr_pages": ocr_pages_done, "pdf_emails_found": len(pm.get("emails") or []), "pdf_type": pm.get("pdf_type")}
 
 
 class ApiFullTextResolver:
