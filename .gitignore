@@ -29,3 +29,5 @@ input_workbooks/
 .vscode/
 
 data/custom_archive_profiles.json
+data/adapter_profiles.json
+data/js_pdfs/
