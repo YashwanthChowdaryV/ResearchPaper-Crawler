@@ -14,7 +14,12 @@ from app.author_email_extractor import (
     extract_pdf_email_evidence,
 )
 from app.author_merger import is_bad_title, is_valid_author_display_name
-from app.ocr_extractor import is_text_usable, ocr_page
+from app.ocr_extractor import (
+    classify_pdf_type,
+    is_text_usable,
+    ocr_page,
+    select_ocr_candidate_indices,
+)
 
 
 # ---------------------------------------------------------------------
@@ -61,7 +66,8 @@ NON_TITLE_LINE_RE = re.compile(
     r"introduction\b|introducción\b|introdução\b|uvod\b|"
     r"references\b|referencias\b|acknowledg(?:e)?ments?\b|contents\b|"
     r"cite\s+this\s+article|how\s+to\s+cite|copyright|©|"
-    r"direttore\s+scientifico|supervisore\s+scientifico|journal\s+manager|edited\s+by"
+    r"direttore\s+scientifico|supervisore\s+scientifico|journal\s+manager|edited\s+by|"
+    r"arxiv\s*:\s*\d{4}\.\d+"
     r")",
     re.IGNORECASE,
 )
@@ -444,6 +450,12 @@ def _valid_title_candidate(value: str) -> bool:
     if JOURNAL_HEADER_RE.search(value):
         return False
     if EMAIL_RE.search(value) or DOI_RE.search(value):
+        return False
+    # Reject truncated PDF fragments starting with a lowercase conjunction/preposition (e.g. "and Outcomes Research").
+    if re.match(r"^(?:and|or|nor|but|of|for|with|from|to|in|on|at|by)\s+[A-Z]", value):
+        return False
+    # Reject author + degree + university bio lines (e.g. "Iqra yousaf Mphill Applied Chemistry University of ...").
+    if re.search(r"(?i)\b(?:mphil+|m\.?phil\.?|phd|ph\.?d\.?|msc|m\.?sc\.?|bsc|b\.?sc\.?|mbbs)\b", value) and re.search(r"(?i)\b(?:university|college|institute|department|faculty|school)\b", value):
         return False
     if AFFILIATION_HINTS.search(value) and len(value.split()) <= 12:
         # Avoid mistaking an institution line for the title; longer genuine
@@ -1086,17 +1098,39 @@ def extract_pdf_metadata(
         content_page_width = 612.0
 
         if has_usable_front_page:
-            for idx in range(min(4, num_pages)):
-                page = document[idx]
-                p_text = page_texts[idx]["text"]
-                p_dict = page.get_text("dict")
-                p_lines = _extract_lines_from_page_dict(p_dict)
-                if not _is_cover_or_banner_page(p_text, p_lines):
-                    content_page_idx = idx
-                    content_lines = p_lines
-                    content_page_height = float(page.rect.height)
-                    content_page_width = float(page.rect.width)
-                    break
+            # Mixed PDF guard: if page 1 is an unreadable scanned image, OCR it first
+            # so a scanned title/author page is never skipped in favor of page 2 body text.
+            if not is_text_usable(page_texts[0]["text"]) and document[0].get_images():
+                ocr_attempted = True
+                try:
+                    ocr_text = ocr_page(document[0])
+                    ocr_available = True
+                    if ocr_text.strip():
+                        page_texts[0]["text"] = ocr_text
+                        page_texts[0]["text_source"] = "rapidocr"
+                        ocr_pages.append(1)
+                        content_page_idx = 0
+                        content_lines = _lines_from_ocr_text(ocr_text)
+                        content_page_height = float(document[0].rect.height)
+                        content_page_width = float(document[0].rect.width)
+                except Exception as exc:
+                    if ocr_available is None:
+                        ocr_available = False
+                    ocr_warnings.append(
+                        f"OCR failed on page 1: {type(exc).__name__}: {str(exc)[:180]}"
+                    )
+            if not content_lines:
+                for idx in range(min(4, num_pages)):
+                    page = document[idx]
+                    p_text = page_texts[idx]["text"]
+                    p_dict = page.get_text("dict")
+                    p_lines = _extract_lines_from_page_dict(p_dict)
+                    if not _is_cover_or_banner_page(p_text, p_lines):
+                        content_page_idx = idx
+                        content_lines = p_lines
+                        content_page_height = float(page.rect.height)
+                        content_page_width = float(page.rect.width)
+                        break
             if not content_lines:
                 # Fallback to the front page with the most native text.
                 best_idx = max(range(min(3, num_pages)), key=lambda i: len(page_texts[i]["text"]))
@@ -1106,9 +1140,9 @@ def extract_pdf_metadata(
                 content_page_height = float(page.rect.height)
                 content_page_width = float(page.rect.width)
         else:
-            # Truly scanned/image-based PDF: run RapidOCR on unreadable pages.
+            # Truly scanned/image-based PDF: run bounded RapidOCR (first 2 pages + last page).
             ocr_attempted = True
-            for idx in range(num_pages):
+            for idx in select_ocr_candidate_indices(num_pages, max_ocr_pages=3):
                 if is_text_usable(page_texts[idx]["text"]):
                     continue
                 try:
@@ -1132,6 +1166,26 @@ def extract_pdf_metadata(
                 content_lines = _extract_lines_from_page_dict(page.get_text("dict"))
                 content_page_height = float(page.rect.height)
                 content_page_width = float(page.rect.width)
+
+        # Per-page OCR for mixed PDFs where the selected front/content page itself lacks usable text.
+        if has_usable_front_page and not is_text_usable(page_texts[content_page_idx]["text"]):
+            ocr_attempted = True
+            try:
+                ocr_text = ocr_page(document[content_page_idx])
+                ocr_available = True
+                if ocr_text.strip():
+                    page_texts[content_page_idx]["text"] = ocr_text
+                    page_texts[content_page_idx]["text_source"] = "rapidocr"
+                    ocr_pages.append(content_page_idx + 1)
+                    content_lines = _lines_from_ocr_text(ocr_text)
+            except Exception as exc:
+                if ocr_available is None:
+                    ocr_available = False
+                ocr_warnings.append(
+                    f"OCR failed on page {content_page_idx + 1}: {type(exc).__name__}: {str(exc)[:180]}"
+                )
+
+        result["pdf_type"] = classify_pdf_type(page_texts)
 
         result["content_start_page"] = content_page_idx + 1
         start_page_text = page_texts[content_page_idx]["text"]

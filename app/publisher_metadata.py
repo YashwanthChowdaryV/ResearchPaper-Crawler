@@ -208,12 +208,13 @@ def parse_jats_xml(xml_text: str, page_url: str = "") -> dict[str, Any]:
                 if aff_id:
                     aff_map[aff_id] = aff_text
 
-    corresp_emails: dict[str, str] = {}
+    corresp_emails: dict[str, list[str]] = {}
     all_emails: list[str] = []
     editorial_emails: list[str] = []
     for el in article_meta.iter():
         if _local_tag(el.tag) == "corresp":
             cid = el.attrib.get("id") or ""
+            found_in_cid: list[str] = []
             for raw_em in EMAIL_RE.findall(_elem_text(el)):
                 em = normalize_email(raw_em)
                 if not em:
@@ -222,8 +223,39 @@ def parse_jats_xml(xml_text: str, page_url: str = "") -> dict[str, Any]:
                     editorial_emails.append(em)
                     continue
                 all_emails.append(em)
-                if cid and cid not in corresp_emails:
-                    corresp_emails[cid] = em
+                found_in_cid.append(em)
+            if cid and found_in_cid:
+                corresp_emails.setdefault(cid, [])
+                for em in found_in_cid:
+                    if em not in corresp_emails[cid]:
+                        corresp_emails[cid].append(em)
+
+    def _match_shared_corresp_email(author_name: str, emails_in_cid: list[str]) -> str | None:
+        """Assign an email from a shared <corresp> ONLY when unique or supported by author name tokens."""
+        if not emails_in_cid:
+            return None
+        if len(emails_in_cid) == 1:
+            return emails_in_cid[0]
+        tokens = [
+            re.sub(r"[^a-z]", "", t.lower())
+            for t in author_name.split()
+        ]
+        surname_tok = tokens[-1] if tokens else ""
+        given_tok = tokens[0] if len(tokens) >= 2 else ""
+        # Match strictly on surname (>=4 chars) inside email local part to prevent Eichinger -> eichlseder mismatches.
+        best_em = None
+        best_score = 0
+        for em in emails_in_cid:
+            local = re.sub(r"[^a-z]", "", em.split("@", 1)[0].lower())
+            score = 0
+            if surname_tok and len(surname_tok) >= 4 and surname_tok in local:
+                score += 10
+            if given_tok and len(given_tok) >= 4 and given_tok in local:
+                score += 4
+            if score > best_score:
+                best_score = score
+                best_em = em
+        return best_em if best_score >= 10 else None
 
     author_names: list[str] = []
     author_records: list[dict[str, Any]] = []
@@ -258,7 +290,9 @@ def parse_jats_xml(xml_text: str, page_url: str = "") -> dict[str, Any]:
                 if ref_type == "corresp":
                     is_corresp = True
                     if token in corresp_emails:
-                        auth_emails.append(corresp_emails[token])
+                        matched_em = _match_shared_corresp_email(name, corresp_emails[token])
+                        if matched_em:
+                            auth_emails.append(matched_em)
 
         for em_el in contrib.iter():
             if _local_tag(em_el.tag) == "email":

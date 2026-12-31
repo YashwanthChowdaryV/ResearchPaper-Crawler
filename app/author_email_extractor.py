@@ -114,11 +114,31 @@ def _clean(value: Any) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
+_TRAILING_PROSE_WORDS = {
+    "into", "and", "the", "for", "with", "from", "that", "this", "these", "those",
+    "was", "were", "are", "has", "have", "been", "also", "pdf", "doi", "url",
+    "tel", "fax", "http", "https", "www", "received", "accepted", "published",
+    "correspondence", "corresponding", "email", "emails", "author", "authors",
+    "department", "university", "abstract", "keywords", "introduction", "note",
+}
+
+
+def strip_trailing_prose_tld(email: str) -> str:
+    """Strip a glued prose word after a valid TLD (e.g. '...@m.isct.ac.jp.into' -> '...@m.isct.ac.jp')."""
+    if "@" not in email:
+        return email
+    local, domain = email.split("@", 1)
+    parts = domain.split(".")
+    while len(parts) >= 3 and parts[-1].casefold() in _TRAILING_PROSE_WORDS:
+        parts.pop()
+    return f"{local}@{'.'.join(parts)}"
+
+
 def normalize_email(value: str) -> str:
     value = _clean(value).strip(" \t\r\n<>()[]{};,\"'.:")
     value = re.sub(r"\s*@\s*", "@", value)
     value = re.sub(r"\s*\.\s*", ".", value)
-    return value.casefold()
+    return strip_trailing_prose_tld(value.casefold())
 
 
 def is_valid_email_syntax(email: str) -> bool:
