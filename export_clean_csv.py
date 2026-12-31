@@ -191,7 +191,9 @@ def build_clean_rows(
             html_title=html_title,
             html_source="HTML_CITATION" if art.get("html_title") else (stored_title_src or "LEGACY_RECORD"),
             pdf_title=pdf_title,
-            pdf_source=(pdf_meta_cache or {}).get("metadata_sources", {}).get("title") or "PDF_LAYOUT",
+            pdf_source=(pdf_meta_cache or {}).get("metadata_sources", {}).get("title") or (
+                stored_title_src if (stored_title_src or "").startswith("PDF") else "PDF_LAYOUT"
+            ),
         )
         title = title or clean_display_text(stored_title)
         title_source = title_source or stored_title_src or ("PDF_LAYOUT" if pdf_title else "UNKNOWN")
