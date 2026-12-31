@@ -1,0 +1,13 @@
+# Extraction Error Analysis — Title, Author & Email Root Causes
+
+| Category | Observed Failure | Root Cause | Shared Fix | Verified Result |
+|---|---|---|---|---|
+| **Title** | `"arXiv:2011.11052v1 [cs.CV] 22 Nov 2020"` (`17fbd634*.pdf`, P5) | `NON_TITLE_LINE_RE` lacked `arxiv:\d{4}\.\d+`. | Added `arxiv\s*:\s*\d{4}\.\d+` in `app/metadata_extractor.py`. | Rescued real title + jumped `1 → 8` authors! |
+| **Title** | `"arXiv:2509.12259v1 [cs.LG] 12 Sep 2025"` (`9d94e3a9*.pdf`, P5) | Same arXiv stamp rule gap. | Same fix. | Rescued real title + `0 → 1` author! |
+| **Title** | `"Iqra yousaf Mphill Applied Chemistry University of..."` (`1356d81c*.pdf`, P5) | Author degree + university bio line not rejected. | Added degree + institution check in `_valid_title_candidate`. | Rescued real title (`"The Current and Future Perspectives of Zinc Oxide Nanoparticles..."`)! |
+| **Title** | `"and Outcomes Research"` (`69ffa866*.pdf`, P6) | Truncated PDF fragment starting with lowercase conjunction not rejected. | Added `^(?:and|or|nor|but|of|for|with|from|to|in|on|at|by)\s+[A-Z]` guard. | Rescued real title (`"Identifying Minimum Threshold Level of Trial Crossover Rates..."`, `6` authors, `1/1` email)! |
+| **OCR / Mixed PDF** | Scanned page 1 skipped when page 2 had native text | `has_usable_front_page` skipped OCR on unreadable page 1. | Added mixed-PDF page-1 image OCR guard in `app/metadata_extractor.py`. | Verified live on synthetic `mixed.pdf` (`ocr_pages == [1]` only!). |
+| **OCR / Provenance** | `PDF_OCR` erased as `"PDF_LAYOUT"` in P4, P5, P6 | Hardcoded `"PDF_LAYOUT"` in `repository_parser.py`, `api_fulltext_resolver.py`, `js_metadata_extractor.py`. | Read `pm["metadata_sources"]` directly + added `pdf_verification`. | Verified in `test_06_patterns_4_5_6_preserve_ocr_provenance_and_verification`. |
+| **Email syntax** | `uchida.s.3450@m.isct.ac.jp.into` (P6 `JCI`) | `EMAIL_RE` greedily consumed trailing `.into` prose word. | Added `strip_trailing_prose_tld()` in `app/author_email_extractor.py`. | Verified exact output `uchida.s.3450@m.isct.ac.jp` (preserving `.ac.uk`, `.edu.au`). |
+| **Email attribution** | `Michael Eichinger` ↔ `michael.eichlseder@medunigraz.at` (P2 JATS XML) | `corresp_emails: dict[str, str]` kept only first email in shared `<corresp>`. | Upgraded to `dict[str, list[str]]` + surname-token match for multi-email `<corresp>`. | Verified in `test_04_shared_corresp_multi_email_does_not_misassign_coauthor`. |
+| **OCR email chars** | Spaced `@`/`.` or comma TLD in scanned footnotes | No OCR email punctuation cleanup after `engine(image)`. | Added `repair_ocr_email_artifacts()` in `app/ocr_extractor.py`. | Verified in `test_02_ocr_email_repair_and_trailing_prose_strip`. |

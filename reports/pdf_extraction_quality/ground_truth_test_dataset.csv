@@ -1,0 +1,13 @@
+case_id,pattern,pdf_file,pdf_type,expected_title,expected_author_count,expected_email_count,review_status,notes
+GT_01,PATTERN_5_API_INDEX,17fbd634*.pdf,TEXT_BASED,Efficient embedding network for 3D brain tumor segmentation,8,1,VERIFIED_IMPROVED,Previously returned arXiv:2011.11052v1 stamp and 1 author
+GT_02,PATTERN_5_API_INDEX,9d94e3a9*.pdf,TEXT_BASED,Quantum-Inspired Stacked Integrated Concept Graph Model (QISICGM) for Diabetes...,1,0,VERIFIED_IMPROVED,Previously returned arXiv:2509.12259v1 stamp and 0 authors
+GT_03,PATTERN_5_API_INDEX,1356d81c*.pdf,TEXT_BASED,The Current and Future Perspectives of Zinc Oxide Nanoparticles in the Treatment...,0,0,VERIFIED_IMPROVED,Previously returned Mphill bio line
+GT_04,PATTERN_6_JAVASCRIPT,69ffa866*.pdf,TEXT_BASED,Identifying Minimum Threshold Level of Trial Crossover Rates Yielding...,6,1,VERIFIED_IMPROVED,Previously returned truncated fragment 'and Outcomes Research'
+GT_05,PATTERN_4_MEDICAL_REPOSITORY,3d0a7777*.pdf,MIXED,Association between sarcopenic obesity and glycemia among older Zhuang adults...,0,1,NEEDS_MANUAL_REVIEW,Mixed PDF (27 text + 1 sparse page); author block review needed
+GT_06,PATTERN_4_MEDICAL_REPOSITORY,13a7e1df*.pdf,MIXED,,0,0,NEEDS_MANUAL_REVIEW,44-page mixed PDF (41 text + 3 sparse pages)
+GT_07,PATTERN_3_CUSTOM_ARCHIVE,00fbd5f3*.pdf,TEXT_BASED,Dr Eluzai A. Hakim Response,0,1,NEEDS_MANUAL_REVIEW,1-page correspondence/response PDF
+GT_08,PATTERN_3_CUSTOM_ARCHIVE,02394163*.pdf,TEXT_BASED,КЛИМАТИЧНИ И ЕКОЛОГИЧНИ ПРЕДИЗВИКАТЕЛСТВА ПРЕД ЧОВЕЧЕСТВОТО,0,1,NEEDS_MANUAL_REVIEW,Cyrillic layout; author extraction returned 0
+GT_09,PATTERN_6_JAVASCRIPT,48300274*.pdf,TEXT_BASED,,20,0,NEEDS_MANUAL_REVIEW,Empty title with 20 author candidates; inspect layout
+GT_10,SYNTHETIC_OCR,scanned.pdf,IMAGE_BASED,Clinical Resilience in Adolescent Mental Health,2,1,VERIFIED_OCR,Image-only raster PNG page; RapidOCR extracted title + email (PDF_OCR)
+GT_11,SYNTHETIC_OCR,mixed.pdf,MIXED,Cognitive Therapy Outcomes in Primary Care,2,1,VERIFIED_OCR,Scanned page 1 + native text page 2; RapidOCR ran ONLY on page 1
+GT_12,PATTERN_2_JATS_CORRESP,anesthesiology_corresp.xml,JATS_XML,Airway Management Outcomes Study,2,2,VERIFIED_IMPROVED,Multi-email shared corresp assigns each author their own email
