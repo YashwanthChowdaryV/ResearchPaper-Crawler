@@ -1,0 +1,9 @@
+﻿pattern,total_pdfs,baseline_titles,postfix_titles,baseline_auth_pdfs,postfix_auth_pdfs,baseline_authors,postfix_authors,baseline_matched_emails,baseline_found_emails,postfix_matched_emails,postfix_found_emails,postfix_match_rate_pct,editorial_emails_flagged,ocr_pdfs_triggered,avg_elapsed_s
+PATTERN_1_OJS,20,20,20,17,18,44,47,16,20,17,20,85.0,0,0,0.171
+PATTERN_2_PUBLISHER,10,10,10,10,10,29,29,10,10,10,10,100.0,0,0,0.116
+PATTERN_3_CUSTOM_ARCHIVE,20,20,20,17,18,78,83,20,25,20,25,80.0,0,0,0.134
+PATTERN_4_MEDICAL_REPOSITORY,20,20,19,15,19,79,135,16,35,26,35,74.3,0,0,0.164
+PATTERN_5_API_INDEX,10,10,10,6,8,19,29,5,8,5,8,62.5,1,0,0.104
+PATTERN_6_JAVASCRIPT,20,19,20,20,20,118,120,14,19,16,19,84.2,0,0,0.108
+REAL_IMAGE_BASED,4,2,1,3,3,7,8,1,3,1,3,33.3,0,4,17.055
+REAL_MIXED,8,7,7,6,6,21,21,13,19,13,19,68.4,1,1,0.557

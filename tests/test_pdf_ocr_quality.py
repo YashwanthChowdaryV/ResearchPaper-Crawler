@@ -174,6 +174,94 @@ class TestPdfOcrQuality(unittest.TestCase):
         # Exact 11-column CSV schema untouched
         self.assertEqual(len(CSV_COLUMNS), 11)
 
+    def test_07_real_world_layout_fixes(self):
+        from app.metadata_extractor import (
+            _looks_like_person_name,
+            _split_byline_text,
+            _valid_title_candidate,
+        )
+
+        # Editorial Notice for <Article Title> allowed; bare Editorial rejected
+        self.assertTrue(_valid_title_candidate(
+            "Editorial Notice for KDM2A promotes lung tumorigenesis by epigenetically enhancing ERK1/2 signaling"
+        ))
+        self.assertFalse(_valid_title_candidate("Editorial Notice"))
+        self.assertFalse(_valid_title_candidate("Editorial Board"))
+
+        # Mid-word stub, OCR noise, Results: header, and citation-tail guards
+        self.assertFalse(_valid_title_candidate("dex. Evaluation of quantitative standards at the polysom"))
+        self.assertFalse(_valid_title_candidate("-a a a a a tology, 2015, 23, 2, 113-123."))
+        self.assertFalse(_valid_title_candidate("rocognitive outcomes in Jeavons syndrome. Epilepsy & Behavior, 2015, Pt A, 52, 260-263."))
+        self.assertFalse(_valid_title_candidate("Results: 126 men and 127 women with Parkinson disease"))
+
+        # MDPI trailing ORCID icon stripping
+        self.assertEqual(
+            _split_byline_text("Şule Asri *ORCID , Dilara Tüfek Öztan ORCID and Mustafa Ay ORCID"),
+            ["Şule Asri", "Dilara Tüfek Öztan", "Mustafa Ay"],
+        )
+
+        # Explicit Authors: prefix stripping
+        self.assertEqual(
+            _split_byline_text("Authors: Julia Freese1,2†, Anton Appelt1,2†, Laure J. Ciernik3,4†"),
+            ["Julia Freese", "Anton Appelt", "Laure J. Ciernik"],
+        )
+
+        # Slavic/English academic honorifics & Cyrillic initials
+        self.assertEqual(_split_byline_text("доц. д-р Николай Иванов Минковски"), ["Николай Иванов Минковски"])
+        self.assertEqual(_split_byline_text("Assoc. Prof. Nikolay Ivanov Minkovski, PhD"), ["Nikolay Ivanov Minkovski"])
+        self.assertTrue(_looks_like_person_name("Скрябин В.Ю."))
+        self.assertEqual(_split_byline_text("Скрябин В.Ю."), ["Скрябин В.Ю."])
+
+        # Repository cover-sheet semicolon Surname, Given format
+        self.assertEqual(
+            _split_byline_text("Kurkela, Olli; Forma, Leena; Ilanne-Parikka, Pirjo; Nevalainen, Jaakko; Rissanen, Pekka"),
+            ["Olli Kurkela", "Leena Forma", "Pirjo Ilanne-Parikka", "Jaakko Nevalainen", "Pekka Rissanen"],
+        )
+
+        # Lowercase English translated-subtitle & OCR/volume false-positive author guards
+        self.assertFalse(_looks_like_person_name("and Postnatal Stages in Cuenca"))
+        self.assertFalse(_looks_like_person_name("Pt A"))
+        self.assertFalse(_looks_like_person_name("Arq Neuropsiquiatr"))
+        self.assertFalse(_looks_like_person_name("I. Levetiracetam as alternative treatment"))
+
+    def test_08_real_world_pdf_layouts_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1) Same-row superscript baseline shift & compound title hyphenation
+            p1 = Path(tmp) / "google_docs_style.pdf"
+            d1 = fitz.open()
+            pg = d1.new_page(width=612, height=792)
+            pg.insert_text((72, 100), "Association of the Gamma-Glutamyl Transferase-", fontsize=18, fontname="hebo")
+            pg.insert_text((72, 122), "to-High-Density Lipoprotein Cholesterol Ratio", fontsize=18, fontname="hebo")
+            # Simulate superscript shift raising y0 of surname fragment
+            pg.insert_text((72, 160), "Stanley Kim, MD", fontsize=10, fontname="helv")
+            pg.insert_text((175, 156), "1", fontsize=6, fontname="helv")
+            pg.insert_text((181, 160), ", Fred Schiffman, MD", fontsize=10, fontname="helv")
+            pg.insert_text((72, 200), "Abstract", fontsize=11, fontname="hebo")
+            pg.insert_text((72, 220), "This study examines clinical biomarkers across cohorts.", fontsize=10, fontname="helv")
+            d1.save(str(p1))
+            d1.close()
+
+            res1 = extract_pdf_metadata(p1)
+            self.assertIn("Transferase-to-High-Density", res1["title"] or "")
+            self.assertEqual(res1["authors"], ["Stanley Kim", "Fred Schiffman"])
+
+            # 2) Stacked Research Square author/affiliation blocks stay separated
+            p2 = Path(tmp) / "stacked_rs.pdf"
+            d2 = fitz.open()
+            pg2 = d2.new_page(width=612, height=792)
+            pg2.insert_text((40, 90), "Sarcopenic Obesity and Glycemia in Older Adults", fontsize=20, fontname="hebo")
+            y = 140
+            for name, aff in [("Shiyu Ye", "Guangxi Medical University"), ("Hongrong Yu", "Guangxi Medical University"), ("Ling Lan", "Guangxi Medical University")]:
+                pg2.insert_text((40, y), name, fontsize=12, fontname="hebo")
+                pg2.insert_text((48, y + 16), aff, fontsize=11, fontname="helv")
+                y += 35
+            pg2.insert_text((40, y + 20), "Research Article", fontsize=11, fontname="hebo")
+            d2.save(str(p2))
+            d2.close()
+
+            res2 = extract_pdf_metadata(p2)
+            self.assertEqual(res2["authors"], ["Shiyu Ye", "Hongrong Yu", "Ling Lan"])
+
 
 if __name__ == "__main__":
     unittest.main()
