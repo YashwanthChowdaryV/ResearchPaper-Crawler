@@ -42,6 +42,7 @@ from app.firebase_store import store
 from app.metadata_extractor import extract_pdf_metadata
 from app.ojs import _retry_after_seconds, classify_failure, detect_anti_bot_challenge
 from app.pdf_affiliation_extractor import extract_pdf_affiliations
+from app.pdf_guard import PdfTooLargeError, run_pdf_task_async, stream_download_pdf_bytes
 from app.publisher_parser import parse_publisher_article
 
 DEFAULT_HEADERS = {
@@ -386,23 +387,15 @@ class CustomArchiveCrawler:
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
         assert self.client is not None
-        max_bytes = int(settings.max_pdf_bytes)
-        async with self.client.stream("GET", pdf_url) as resp:
-            if resp.status_code != 200:
-                return None
-            raw_cl = resp.headers.get("content-length")
-            if raw_cl and raw_cl.isdigit() and int(raw_cl) > max_bytes:
-                raise ValueError(f"PDF_TOO_LARGE: Content-Length {int(raw_cl)} exceeds limit {max_bytes}")
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in resp.aiter_bytes():
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError(f"PDF_TOO_LARGE: stream exceeded limit {max_bytes}")
-                chunks.append(chunk)
-            content = b"".join(chunks)
-            final_url = str(resp.url)
-        if b"%PDF-" not in content[:1024]:
+        content, status_code, final_url, _headers = await stream_download_pdf_bytes(
+            self.client,
+            pdf_url,
+            max_bytes=int(settings.max_pdf_bytes),
+            timeout=self.timeout,
+            retries=0,
+            follow_redirects=True,
+        )
+        if status_code != 200 or b"%PDF-" not in content[:1024]:
             return None
         digest = hashlib.sha256(content).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -508,13 +501,15 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = await asyncio.wait_for(
-                                asyncio.to_thread(extract_pdf_metadata, pdf_info["path"], pdf_info["final_url"]),
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_info["final_url"],
                                 timeout=float(settings.pdf_processing_timeout_seconds),
                             )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         diagnostics["pdf_timeouts"] += 1
                         diagnostics["errors"].append({
                             "phase": "pdf_processing",
@@ -594,12 +589,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=title,
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=title,
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]
@@ -823,20 +824,26 @@ class CustomArchiveCrawler:
                                 diagnostics["invalid_or_failed_pdfs"] += 1
                                 diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_cands[0], "error": str(exc)[:200]})
 
-                    parsed = (
-                        parse_publisher_article(
-                            article_url=canonicalize_url(art_final_url),
-                            html_text=art_html,
-                            jats_xml_text=xml_text,
-                            pdf_path=pdf_info["path"] if pdf_info else None,
-                            pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_cands[0] if pdf_cands else None)),
-                            dom_selectors=adapter.dom_selectors,
-                            adapter_name=adapter.name,
-                            platform_name=identification["technology"],
-                        )
-                        if pdf_info is not None
-                        else html_preview
-                    )
+                    if pdf_info is not None:
+                        try:
+                            parsed = await run_pdf_task_async(
+                                parse_publisher_article,
+                                article_url=canonicalize_url(art_final_url),
+                                html_text=art_html,
+                                jats_xml_text=xml_text,
+                                pdf_path=pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                dom_selectors=adapter.dom_selectors,
+                                adapter_name=adapter.name,
+                                platform_name=identification["technology"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
+                        except TimeoutError:
+                            diagnostics["pdf_timeouts"] += 1
+                            diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_info["final_url"], "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                            parsed = html_preview
+                    else:
+                        parsed = html_preview
                     parsed["platform"] = "custom_archive"
                     parsed["archive_pattern"] = identification["archive_pattern"]
                     parsed["pdf_downloaded"] = bool(pdf_info)
@@ -847,11 +854,17 @@ class CustomArchiveCrawler:
 
                     # Enrich PDF affiliations when HTML/JATS did not provide any.
                     if pdf_info and not parsed.get("affiliations"):
-                        aff_info = extract_pdf_affiliations(
-                            pdf_info["path"],
-                            authors=[a.get("name", "") for a in (parsed.get("authors") or [])],
-                            title=parsed.get("title"),
-                        )
+                        try:
+                            aff_info = await run_pdf_task_async(
+                                extract_pdf_affiliations,
+                                pdf_info["path"],
+                                authors=[a.get("name", "") for a in (parsed.get("authors") or [])],
+                                title=parsed.get("title"),
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
+                        except TimeoutError:
+                            diagnostics["pdf_timeouts"] += 1
+                            aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                         if aff_info["affiliations"]:
                             parsed["affiliations"] = aff_info["affiliations"]
                             parsed["affiliation_source"] = aff_info["affiliation_source"]
@@ -915,9 +928,20 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_url, "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                    except PdfTooLargeError as exc:
+                        diagnostics["pdf_too_large"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200], "failure_category": "PDF_TOO_LARGE"})
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
@@ -954,12 +978,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=card.get("title"),
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=card.get("title"),
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]
@@ -1032,9 +1062,20 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_url, "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                    except PdfTooLargeError as exc:
+                        diagnostics["pdf_too_large"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200], "failure_category": "PDF_TOO_LARGE"})
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
@@ -1067,12 +1108,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=title,
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=title,
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]

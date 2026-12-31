@@ -88,9 +88,19 @@ class ApiIndexCrawler:
                 )
 
         deduped, dedup_stats = deduplicate_api_records(raw_records)
+        written_paths = {
+            str(r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))
+            for r in raw_records
+            if (r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))
+            and Path(str(r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))).is_file()
+        }
         diagnostics: dict[str, Any] = {
             "valid_titles": sum(1 for r in deduped if r.get("title")),
-            "valid_authors": sum(1 for r in deduped if r.get("authors")),
+            "valid_authors": sum(len(r.get("authors") or []) for r in deduped),
+            "articles_with_authors": sum(1 for r in deduped if r.get("authors")),
+            "pdf_downloaded": len(written_paths),
+            "pdf_files_written": len(written_paths),
+            "pdf_timeouts": sum(1 for r in raw_records if r.get("pdf_processing_timed_out") or r.get("ocr_timed_out")),
             "emails_found": sum(len(r.get("emails") or []) for r in deduped),
             "emails_matched": sum(
                 1 for r in deduped for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")

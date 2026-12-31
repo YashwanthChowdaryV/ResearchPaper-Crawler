@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 
 from app.config import settings
 from app.firebase_store import store
+from app.pdf_guard import PdfTooLargeError, run_pdf_task_async, stream_download_pdf_bytes
 from app.publisher_adapters import get_adapter, identify_publisher_platform
 from app.publisher_discovery import canonicalize_url, deduplicate_urls
 from app.publisher_parser import parse_publisher_article
@@ -171,16 +172,24 @@ class PublisherCrawler:
             return None
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
-        resp = await self._get(pdf_url)
-        content = resp.content or b""
-        if resp.status_code != 200 or b"%PDF-" not in content[:1024]:
+        assert self.client is not None
+        await asyncio.sleep(self.delay)
+        content, status_code, final_url, _headers = await stream_download_pdf_bytes(
+            self.client,
+            pdf_url,
+            max_bytes=int(settings.max_pdf_bytes),
+            timeout=self.timeout,
+            retries=2,
+            follow_redirects=True,
+        )
+        if status_code != 200 or b"%PDF-" not in content[:1024]:
             return None
         digest = hashlib.sha256(content).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
         path = output_dir / f"{digest}.pdf"
         if not path.exists():
             path.write_bytes(content)
-        return {"path": path, "sha256": digest, "final_url": str(resp.url), "size_bytes": len(content)}
+        return {"path": path, "sha256": digest, "final_url": final_url, "size_bytes": len(content)}
 
     async def _try_public_api_fallback(
         self,
@@ -531,6 +540,15 @@ class PublisherCrawler:
                                 diagnostics["pdf_downloaded"] += 1
                             else:
                                 diagnostics["invalid_or_failed_pdfs"] += 1
+                        except PdfTooLargeError as exc:
+                            diagnostics["pdf_too_large"] = diagnostics.get("pdf_too_large", 0) + 1
+                            diagnostics["invalid_or_failed_pdfs"] += 1
+                            diagnostics["errors"].append({
+                                "phase": "pdf_download",
+                                "url": pdf_candidates[0],
+                                "error": str(exc)[:200],
+                                "failure_category": "PDF_TOO_LARGE",
+                            })
                         except Exception as exc:
                             diagnostics["invalid_or_failed_pdfs"] += 1
                             diagnostics["errors"].append({
@@ -540,20 +558,31 @@ class PublisherCrawler:
                                 "failure_category": classify_failure(error=exc),
                             })
 
-                parsed = (
-                    parse_publisher_article(
-                        article_url=canonicalize_url(art_final_url),
-                        html_text=art_html,
-                        jats_xml_text=xml_text,
-                        pdf_path=pdf_info["path"] if pdf_info else None,
-                        pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_candidates[0] if pdf_candidates else None)),
-                        dom_selectors=adapter.dom_selectors,
-                        adapter_name=adapter.name,
-                        platform_name=identification["platform"],
-                    )
-                    if pdf_info is not None
-                    else html_preview
-                )
+                if pdf_info is not None:
+                    try:
+                        parsed = await run_pdf_task_async(
+                            parse_publisher_article,
+                            article_url=canonicalize_url(art_final_url),
+                            html_text=art_html,
+                            jats_xml_text=xml_text,
+                            pdf_path=pdf_info["path"],
+                            pdf_url=pdf_info["final_url"],
+                            dom_selectors=adapter.dom_selectors,
+                            adapter_name=adapter.name,
+                            platform_name=identification["platform"],
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError as exc:
+                        diagnostics["pdf_timeouts"] = diagnostics.get("pdf_timeouts", 0) + 1
+                        diagnostics["errors"].append({
+                            "phase": "pdf_processing",
+                            "url": pdf_info["final_url"],
+                            "error": f"PDF_PROCESSING_TIMEOUT: {str(exc)[:180]}",
+                            "failure_category": "TIMEOUT",
+                        })
+                        parsed = html_preview
+                else:
+                    parsed = html_preview
                 parsed["pdf_downloaded"] = bool(pdf_info)
 
                 if kw_low:

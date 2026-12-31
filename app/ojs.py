@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 from app.config import settings
 from app.firebase_store import store
 from app.metadata_extractor import extract_pdf_metadata
+from app.pdf_guard import PdfTooLargeError, run_pdf_task_async, stream_download_pdf_bytes
 from app.html_metadata_extractor import extract_html_metadata
 from app.author_email_extractor import (
     extract_pdf_email_evidence,
@@ -1009,7 +1010,21 @@ class OJSCrawler:
         self.last_pdf_failure = None
 
         try:
-            response = await self.get(url)
+            content, status_code, final_url, resp_headers = await stream_download_pdf_bytes(
+                self.client,
+                url,
+                max_bytes=int(settings.max_pdf_bytes),
+                timeout=self.timeout,
+                retries=0,
+                follow_redirects=True,
+            )
+        except PdfTooLargeError as exc:
+            self.last_pdf_failure = {
+                "url": url,
+                "reason": str(exc)[:200],
+                "failure_category": "PDF_TOO_LARGE",
+            }
+            return None
         except Exception as exc:
             self.last_pdf_failure = {
                 "url": url,
@@ -1018,27 +1033,26 @@ class OJSCrawler:
             }
             return None
 
-        content = response.content or b""
-        if response.status_code != 200:
+        if status_code != 200:
             self.last_pdf_failure = {
                 "url": url,
-                "final_url": str(response.url),
-                "status_code": response.status_code,
-                "content_type": response.headers.get("content-type"),
+                "final_url": final_url,
+                "status_code": status_code,
+                "content_type": resp_headers.get("content-type"),
                 "content_length": len(content),
                 "reason": "Download endpoint returned a non-200 status",
-                "failure_category": classify_failure(status_code=response.status_code),
+                "failure_category": classify_failure(status_code=status_code),
             }
             return None
 
         if b"%PDF-" not in content[:1024]:
             self.last_pdf_failure = {
                 "url": url,
-                "final_url": str(response.url),
-                "status_code": response.status_code,
-                "content_type": response.headers.get("content-type"),
+                "final_url": final_url,
+                "status_code": status_code,
+                "content_type": resp_headers.get("content-type"),
                 "content_length": len(content),
-                "content_disposition": response.headers.get("content-disposition"),
+                "content_disposition": resp_headers.get("content-disposition"),
                 "first_bytes": repr(content[:40]),
                 "reason": "Response did not contain a PDF signature in the first 1024 bytes",
                 "failure_category": "INVALID_PDF",
@@ -1054,9 +1068,9 @@ class OJSCrawler:
         return {
             "path": path,
             "sha256": digest,
-            "final_url": str(response.url),
+            "final_url": final_url,
             "size_bytes": len(content),
-            "content_type": response.headers.get("content-type"),
+            "content_type": resp_headers.get("content-type"),
         }
 
 
@@ -1667,9 +1681,24 @@ class OJSCrawler:
                     seen_article_pdf_pairs.add(article_pdf_key)
 
                     try:
-                        extracted = self.extract_pdf(
-                            downloaded["path"], keyword, downloaded["final_url"]
+                        extracted = await run_pdf_task_async(
+                            self.extract_pdf,
+                            downloaded["path"],
+                            keyword,
+                            downloaded["final_url"],
+                            timeout=float(settings.pdf_processing_timeout_seconds),
                         )
+                    except TimeoutError as exc:
+                        diagnostics["failed_extractions"] += 1
+                        diagnostics["pdf_timeouts"] = diagnostics.get("pdf_timeouts", 0) + 1
+                        diagnostics["errors"].append({
+                            "phase": "pdf_extraction",
+                            "article_url": article_url,
+                            "pdf_url": downloaded["final_url"],
+                            "error": f"PDF_PROCESSING_TIMEOUT: {str(exc)[:260]}",
+                            "failure_category": "TIMEOUT",
+                        })
+                        continue
                     except Exception as exc:
                         diagnostics["failed_extractions"] += 1
                         diagnostics["errors"].append({

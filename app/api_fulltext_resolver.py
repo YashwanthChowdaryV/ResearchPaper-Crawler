@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import time
 from typing import Any
 
 import fitz
@@ -25,8 +26,10 @@ from app.author_email_extractor import (
     is_suspicious_email,
     is_valid_email_syntax,
 )
+from app.config import settings
 from app.metadata_extractor import extract_pdf_metadata
 from app.ocr_extractor import is_text_usable, ocr_page
+from app.pdf_guard import run_pdf_task_async, run_pdf_task_sync
 from app.publisher_metadata import extract_publisher_html_metadata, parse_jats_xml
 from app.repository_pdf_handler import RepositoryPdfHandler
 
@@ -141,7 +144,12 @@ def enrich_from_local_pdf(
 ) -> dict[str, Any]:
     """Extract PDF metadata preserving real PDF_OCR provenance without double-running OCR."""
     p = Path(pdf_path)
-    pm = extract_pdf_metadata(p, pdf_url=pdf_url)
+    pm = run_pdf_task_sync(
+        extract_pdf_metadata,
+        p,
+        pdf_url=pdf_url,
+        timeout=float(settings.pdf_processing_timeout_seconds),
+    )
     pm_sources = pm.get("metadata_sources") or {}
     pdf_title_src = pm_sources.get("title") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
     pdf_author_src = pm_sources.get("authors") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
@@ -174,16 +182,47 @@ def enrich_from_local_pdf(
         )
 
     # Selective OCR ONLY if extract_pdf_metadata did NOT already OCR AND data is still incomplete.
-    if enable_ocr and not ocr_pages_done and (not record.get("title") or not record.get("authors") or not record.get("emails")):
+    # Always enforces per-page and per-PDF OCR deadlines (never unbounded).
+    ocr_timed_out = bool(pm.get("ocr_timed_out"))
+    if (
+        enable_ocr
+        and not ocr_pages_done
+        and not ocr_timed_out
+        and (not record.get("title") or not record.get("authors") or not record.get("emails"))
+    ):
+        page_budget = float(settings.ocr_page_timeout_seconds)
+        pdf_budget = float(settings.ocr_pdf_timeout_seconds)
+        ocr_start = time.monotonic()
         try:
             with fitz.open(p) as doc:
                 ocr_texts: list[str] = []
                 for idx in range(min(len(doc), max(1, max_ocr_pages))):
+                    remaining_pdf = pdf_budget - (time.monotonic() - ocr_start)
+                    if remaining_pdf <= 0.1:
+                        ocr_timed_out = True
+                        record.setdefault("metadata_provenance", {})["ocr_warning"] = (
+                            f"OCR_TIMEOUT: PDF OCR budget ({pdf_budget:.1f}s) exhausted before page {idx + 1}"
+                        )
+                        break
                     page = doc[idx]
                     native = page.get_text("text", sort=True) or ""
                     if is_text_usable(native):
                         continue
-                    txt = ocr_page(page, dpi=240)
+                    effective_timeout = min(page_budget, remaining_pdf)
+                    try:
+                        txt = ocr_page(
+                            page,
+                            dpi=int(getattr(settings, "ocr_dpi", 240)),
+                            timeout_seconds=effective_timeout,
+                            max_dimension=int(getattr(settings, "ocr_max_raster_dimension", 2400)),
+                            max_pixels=int(getattr(settings, "ocr_max_pixels", 4_500_000)),
+                        )
+                    except TimeoutError as tex:
+                        ocr_timed_out = True
+                        record.setdefault("metadata_provenance", {})["ocr_warning"] = (
+                            f"OCR_TIMEOUT on page {idx + 1}: {str(tex)[:140]}"
+                        )
+                        break
                     if txt and txt.strip():
                         ocr_pages_done.append(idx + 1)
                         ocr_texts.append(txt)
@@ -204,9 +243,18 @@ def enrich_from_local_pdf(
         except Exception as exc:
             record.setdefault("metadata_provenance", {})["ocr_warning"] = f"{type(exc).__name__}: {str(exc)[:140]}"
 
+    if p.is_file():
+        record["pdf_downloaded"] = True
+        record["local_pdf_path"] = str(p)
+        record.setdefault("pdf_info", {})["local_path"] = str(p)
+        record["pdf_info"].setdefault("final_url", pdf_url or record.get("pdf_url"))
+        record["pdf_info"].setdefault("size_bytes", p.stat().st_size)
+
     if ocr_pages_done:
         record["ocr_pages"] = ocr_pages_done
         record.setdefault("metadata_provenance", {})["ocr_pages"] = ocr_pages_done
+    if ocr_timed_out:
+        record["ocr_timed_out"] = True
 
     record["pdf_verification"] = {
         "pdf_type": pm.get("pdf_type") or "UNKNOWN",
@@ -274,4 +322,29 @@ class ApiFullTextResolver:
         if download_pdfs and need_pdf and record.get("pdf_url"):
             info = await self.pdf_handler.download_and_validate(client, record["pdf_url"], extract_text_meta=False)
             if info.get("pdf_signature_valid") and info.get("local_path"):
-                enrich_from_local_pdf(record, info["local_path"], pdf_url=record["pdf_url"], enable_ocr=enable_ocr)
+                local_path = str(info["local_path"])
+                record["pdf_downloaded"] = True
+                record["local_pdf_path"] = local_path
+                record["pdf_info"] = {
+                    "local_path": local_path,
+                    "final_url": info.get("final_url") or record["pdf_url"],
+                    "sha256": info.get("sha256"),
+                    "size_bytes": info.get("size_bytes") or info.get("file_size") or 0,
+                    "duplicate_skipped": bool(info.get("duplicate_skipped")),
+                }
+                try:
+                    await run_pdf_task_async(
+                        enrich_from_local_pdf,
+                        record,
+                        local_path,
+                        pdf_url=record["pdf_url"],
+                        enable_ocr=enable_ocr,
+                        timeout=float(settings.pdf_processing_timeout_seconds),
+                    )
+                except TimeoutError as exc:
+                    record["pdf_processing_timed_out"] = True
+                    record.setdefault("metadata_provenance", {})["pdf_timeout"] = (
+                        f"PDF_PROCESSING_TIMEOUT: {str(exc)[:160]}"
+                    )
+            elif info.get("failure_reason"):
+                record.setdefault("metadata_provenance", {})["pdf_download_failure"] = info["failure_reason"]
