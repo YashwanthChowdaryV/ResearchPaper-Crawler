@@ -402,6 +402,7 @@ class CustomArchiveCrawler:
             "pdf_downloaded": 0,
             "invalid_or_failed_pdfs": 0,
             "keyword_matches": 0,
+            "pdfs_checked_no_keyword_match": 0,
             "valid_titles": 0,
             "valid_authors": 0,
             "emails_found": 0,
@@ -448,6 +449,9 @@ class CustomArchiveCrawler:
         output_dir = Path(settings.local_data_dir) / "pdfs"
         results: list[dict[str, Any]] = []
         kw_low = (keyword or "").strip().casefold()
+        max_pdf_limit = max(0, int(max_pdfs))
+        seen_pdf_urls: set[str] = set()
+        diagnostics.setdefault("pdfs_checked_no_keyword_match", 0)
 
         # ---------------------------------------------------------
         # Mode A: Direct-PDF archives (dLibra/PAN, TQMP, Joomla/OJAFR)
@@ -456,9 +460,15 @@ class CustomArchiveCrawler:
             pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
             diagnostics["pdf_candidates_found"] = len(pdf_entries)
             for entry in pdf_entries:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                     break
                 pdf_url = entry["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
                 title_hint = entry.get("title_hint") or None
                 pdf_info = None
                 pdf_meta: dict[str, Any] = {}
@@ -578,9 +588,19 @@ class CustomArchiveCrawler:
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
                     "email_classifications": email_classifications,
+                    "pdf_downloaded": bool(pdf_info),
                 }
-                if kw_low and kw_low not in (title or "").casefold():
-                    continue
+                if kw_low:
+                    page_blob = " ".join(str(t) for t in (pdf_meta.get("page_texts") or [])[:3])
+                    hay = " ".join([
+                        title or "",
+                        title_hint or "",
+                        pdf_meta.get("abstract") or "",
+                        page_blob[:20000],
+                    ]).casefold()
+                    if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 if kw_low:
                     diagnostics["keyword_matches"] += 1
                 if parsed["title"]:
@@ -680,7 +700,9 @@ class CustomArchiveCrawler:
                 diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_ARTICLES_FOUND"
 
             for art_url in article_urls:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                     break
                 try:
                     art_resp = await self._get(art_url)
@@ -708,32 +730,62 @@ class CustomArchiveCrawler:
                         except Exception:
                             xml_text = None
 
-                    pdf_info = None
-                    pdf_cands = adapter.discover_pdfs(art_soup, art_final_url)
-                    diagnostics["pdf_candidates_found"] += len(pdf_cands)
-                    if download_pdfs and pdf_cands:
-                        try:
-                            pdf_info = await self._download_pdf(pdf_cands[0], output_dir)
-                            if pdf_info:
-                                diagnostics["pdf_downloaded"] += 1
-                            else:
-                                diagnostics["invalid_or_failed_pdfs"] += 1
-                        except Exception as exc:
-                            diagnostics["invalid_or_failed_pdfs"] += 1
-                            diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_cands[0], "error": str(exc)[:200]})
-
-                    parsed = parse_publisher_article(
+                    # Pre-filter using HTML/JATS metadata BEFORE downloading PDF.
+                    html_preview = parse_publisher_article(
                         article_url=canonicalize_url(art_final_url),
                         html_text=art_html,
                         jats_xml_text=xml_text,
-                        pdf_path=pdf_info["path"] if pdf_info else None,
-                        pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_cands[0] if pdf_cands else None)),
+                        pdf_path=None,
+                        pdf_url=None,
                         dom_selectors=adapter.dom_selectors,
                         adapter_name=adapter.name,
                         platform_name=identification["technology"],
                     )
+                    if kw_low and html_preview.get("title"):
+                        preview_hay = " ".join([
+                            html_preview.get("title") or "",
+                            html_preview.get("abstract") or "",
+                            " ".join(html_preview.get("keywords") or []),
+                        ]).casefold()
+                        has_rich_preview = bool(html_preview.get("abstract") or html_preview.get("keywords") or len(preview_hay) >= 120)
+                        if has_rich_preview and kw_low not in preview_hay:
+                            diagnostics["pdfs_checked_no_keyword_match"] += 1
+                            continue
+
+                    pdf_info = None
+                    pdf_cands = adapter.discover_pdfs(art_soup, art_final_url)
+                    diagnostics["pdf_candidates_found"] += len(pdf_cands)
+                    if download_pdfs and pdf_cands and diagnostics["pdf_downloaded"] < max_pdf_limit:
+                        cand_pdf = canonicalize_url(pdf_cands[0])
+                        if cand_pdf not in seen_pdf_urls:
+                            seen_pdf_urls.add(cand_pdf)
+                            try:
+                                pdf_info = await self._download_pdf(pdf_cands[0], output_dir)
+                                if pdf_info:
+                                    diagnostics["pdf_downloaded"] += 1
+                                else:
+                                    diagnostics["invalid_or_failed_pdfs"] += 1
+                            except Exception as exc:
+                                diagnostics["invalid_or_failed_pdfs"] += 1
+                                diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_cands[0], "error": str(exc)[:200]})
+
+                    parsed = (
+                        parse_publisher_article(
+                            article_url=canonicalize_url(art_final_url),
+                            html_text=art_html,
+                            jats_xml_text=xml_text,
+                            pdf_path=pdf_info["path"] if pdf_info else None,
+                            pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_cands[0] if pdf_cands else None)),
+                            dom_selectors=adapter.dom_selectors,
+                            adapter_name=adapter.name,
+                            platform_name=identification["technology"],
+                        )
+                        if pdf_info is not None
+                        else html_preview
+                    )
                     parsed["platform"] = "custom_archive"
                     parsed["archive_pattern"] = identification["archive_pattern"]
+                    parsed["pdf_downloaded"] = bool(pdf_info)
 
                     # Apply conservative author guards (editorial phrases + glued conjunctions).
                     if parsed.get("authors"):
@@ -763,6 +815,7 @@ class CustomArchiveCrawler:
                             " ".join(parsed.get("keywords") or []),
                         ]).casefold()
                         if kw_low not in hay:
+                            diagnostics["pdfs_checked_no_keyword_match"] += 1
                             continue
                         diagnostics["keyword_matches"] += 1
 
@@ -781,9 +834,25 @@ class CustomArchiveCrawler:
 
             # Process structured inline <article> cards linking directly to PDFs (e.g., AUCPP).
             for card in inline_cards:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
                     break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
+                    break
+                # Pre-filter inline card metadata BEFORE downloading PDF.
+                if kw_low:
+                    card_hay = " ".join([
+                        card.get("title") or "",
+                        card.get("abstract") or "",
+                        " ".join(card.get("keywords") or []),
+                    ]).casefold()
+                    if card_hay.strip() and kw_low not in card_hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 pdf_url = card["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
                 diagnostics["pdf_candidates_found"] += 1
                 pdf_info = None
                 pdf_meta: dict[str, Any] = {}
@@ -867,6 +936,7 @@ class CustomArchiveCrawler:
                     "email_source": "PDF_CONTEXT" if (emails or editorial_emails) else None,
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
+                    "pdf_downloaded": bool(pdf_info),
                 }
                 if kw_low:
                     hay = " ".join([
@@ -875,6 +945,7 @@ class CustomArchiveCrawler:
                         " ".join(parsed.get("keywords") or []),
                     ]).casefold()
                     if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
                         continue
                     diagnostics["keyword_matches"] += 1
                 if parsed.get("title"):
@@ -889,9 +960,15 @@ class CustomArchiveCrawler:
 
             # Direct-PDF fallback for issue pages with zero HTML article links (e.g., MPPT).
             for entry in dedup_fb_pdfs:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                     break
                 pdf_url = entry["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
                 title_hint = entry.get("title_hint") or None
                 diagnostics["pdf_candidates_found"] += 1
                 pdf_info = None
@@ -970,9 +1047,19 @@ class CustomArchiveCrawler:
                     "email_source": "PDF_CONTEXT" if (emails or editorial_emails) else None,
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
+                    "pdf_downloaded": bool(pdf_info),
                 }
-                if kw_low and kw_low not in (title or "").casefold():
-                    continue
+                if kw_low:
+                    page_blob = " ".join(str(t) for t in (pdf_meta.get("page_texts") or [])[:3])
+                    hay = " ".join([
+                        title or "",
+                        title_hint or "",
+                        pdf_meta.get("abstract") or "",
+                        page_blob[:20000],
+                    ]).casefold()
+                    if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 if kw_low:
                     diagnostics["keyword_matches"] += 1
                 if parsed["title"]:
