@@ -17,6 +17,7 @@ import csv
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import re
 import sys
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -28,6 +29,21 @@ from app.firebase_store import store
 from app.js_api_discovery import extract_records_from_json_payload, fetch_public_journal_api_fallback
 from app.js_article_discovery import discover_article_links_dom, discover_listing_links_dom
 from app.js_browser_engine import DEFAULT_JS_USER_AGENT, JsBrowserEngine
+
+_NON_RESEARCH_TITLE_RE = re.compile(
+    r"(?i)(?:^articles\s+about\b|emergency\s+numbers|suicide\s+hotlines|crisis\s+lines|"
+    r"licensing\s*&\s*regulation|mutual\s+recognition\s+agreements|worldwide\s+list|"
+    r"\bglossary\b|find\s+a\s+therapist)"
+)
+
+
+def _is_non_research_js_page(rec: dict[str, Any]) -> bool:
+    """Return True for unauthored directory, emergency, or generic guide pages."""
+    if rec.get("pdf_verified") or rec.get("authors"):
+        return False
+    title = (rec.get("title") or "").strip()
+    url = (rec.get("article_url") or "").strip()
+    return bool(_NON_RESEARCH_TITLE_RE.search(title) or _NON_RESEARCH_TITLE_RE.search(url.replace("-", " ")))
 from app.js_metadata_extractor import extract_js_article_metadata
 from app.js_pagination_handler import PaginationState, discover_pagination_urls_dom
 from app.js_pdf_handler import JsPdfHandler, discover_pdf_links_dom
@@ -412,7 +428,7 @@ class JsRenderedCrawler:
         if len(results) < max_articles:
             pag_state = PaginationState(max_pages=max_pages)
             pag_state.mark_visited(final_url)
-            article_urls = discover_article_links_dom(rendered_html, final_url, profile)
+            article_urls = discover_article_links_dom(rendered_html, final_url, profile, keyword=kw_clean)
             listing_queue = discover_listing_links_dom(rendered_html, final_url, profile)
             listing_queue.extend(discover_pagination_urls_dom(rendered_html, final_url))
 
@@ -444,7 +460,7 @@ class JsRenderedCrawler:
                     except Exception as exc:
                         diagnostics["errors"].append({"phase": "listing_fetch", "url": nxt, "error": f"{type(exc).__name__}: {str(exc)[:150]}"})
                         continue
-                article_urls.extend(discover_article_links_dom(l_html, l_url, profile))
+                article_urls.extend(discover_article_links_dom(l_html, l_url, profile, keyword=kw_clean))
                 for p_url in discover_pagination_urls_dom(l_html, l_url):
                     if pag_state.can_visit(p_url) and p_url not in listing_queue:
                         listing_queue.append(p_url)
@@ -533,6 +549,10 @@ class JsRenderedCrawler:
                     rec["keyword"] = kw_clean
                     rec["platform"] = "javascript"
                     rec["extraction_mode"] = "DIRECT_PDF" if rec["pdf_verified"] else ("PLAYWRIGHT_DOM" if use_browser else "STATIC_HTTP_HTML")
+
+                    if _is_non_research_js_page(rec):
+                        diagnostics["skipped_non_research"] = diagnostics.get("skipped_non_research", 0) + 1
+                        continue
 
                     if kw_low and query_mode != "keyword_search":
                         hay = f"{rec.get('title') or ''} {rec.get('abstract') or ''}".casefold()

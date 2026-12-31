@@ -20,6 +20,7 @@ from bs4 import BeautifulSoup
 
 from app.custom_archive_discovery import (
     NON_ARTICLE_PATH_RE,
+    canonicalize_url,
     deduplicate_urls,
     discover_archive_links,
     discover_card_article_links,
@@ -47,7 +48,16 @@ class BaseCustomArchiveAdapter:
     def seed_listing_urls(self, start_url: str, soup: BeautifulSoup | None = None) -> list[str]:
         if soup is None:
             return []
-        return discover_archive_links(soup, start_url, self.listing_patterns)
+        found = discover_archive_links(soup, start_url, self.listing_patterns)
+        # Prioritize concrete non-abstract HTML issue pages (e.g. /2026-1.65787.html).
+        def _rank(u: str) -> int:
+            low_u = (u or "").lower()
+            if re.search(r"/\d{4}-\d+(?:\.\d+)?\.html?$", low_u) and "/abstract-" not in low_u:
+                return 0
+            if re.search(r"/abstract-\d{4}-\d+", low_u):
+                return 2
+            return 1
+        return sorted(found, key=_rank)
 
     def is_article_url(self, url: str) -> bool:
         return bool(self.article_patterns and any(p.search(url or "") for p in self.article_patterns))
@@ -297,6 +307,24 @@ class GenericCustomArchiveAdapter(BaseCustomArchiveAdapter):
     name = "generic_custom"
     archive_pattern = "GENERIC_ARCHIVE"
 
+    def discover_articles(self, soup: BeautifulSoup, page_url: str) -> list[str]:
+        # On generic archive/issue pages that already expose multiple direct article PDFs
+        # or concrete issue links (e.g., mixed HTML+PDF archives like hippocampus.de),
+        # avoid treating arbitrary nav/shop/publisher links as HTML article pages.
+        direct_pdfs = discover_direct_pdf_entries(soup, page_url)
+        if len(direct_pdfs) >= 3:
+            return []
+        self_canon = canonicalize_url(page_url)
+        issue_links = [
+            u for u in discover_archive_links(soup, page_url)
+            if canonicalize_url(u) != self_canon
+            and not urlparse(u).path.lower().endswith(".pdf")
+            and re.search(r"(?:/\d{4}-\d+(?:\.\d+)?\.html?$|/issue[s]?/\d+|issueid=\d+)", u, re.I)
+        ]
+        if len(deduplicate_urls(issue_links)) >= 3:
+            return []
+        return super().discover_articles(soup, page_url)
+
 
 CUSTOM_ADAPTER_REGISTRY: dict[str, BaseCustomArchiveAdapter] = {
     "direct_pdf_table": DirectPdfTableAdapter(),
@@ -369,6 +397,19 @@ def identify_custom_archive(
         signals.append("sig:php")
         return _out("PHP_CUSTOM", "php_query_archive", "PHP_OR_ASP_QUERY_ARCHIVE", 0.70)
     if soup is not None and soup.find("table") and len(discover_direct_pdf_entries(soup, url)) >= 2:
+        # Mixed archive indexes (e.g. hippocampus.de) publish a few giant issue PDFs
+        # alongside many HTML issue pages. Traverse the HTML issue pages instead of
+        # classifying the entire index as a flat direct-PDF table.
+        self_canon = canonicalize_url(url)
+        issue_links = [
+            u for u in discover_archive_links(soup, url)
+            if canonicalize_url(u) != self_canon
+            and not urlparse(u).path.lower().endswith(".pdf")
+            and re.search(r"(?:/\d{4}-\d+(?:\.\d+)?\.html?$|/issue[s]?/\d+|issueid=\d+|/vol(?:ume)?[-_/\d])", u, re.I)
+        ]
+        if len(deduplicate_urls(issue_links)) >= 3:
+            signals.append("sig:mixed_archive_with_issue_links")
+            return _out("MIXED_HTML_ISSUE_ARCHIVE", "generic_custom", "GENERIC_ARCHIVE", 0.80)
         signals.append("sig:table_with_pdfs")
         return _out("STATIC_HTML_TABLE", "direct_pdf_table", "DIRECT_PDF_TABLE", 0.75)
     return _out("UNKNOWN", "generic_custom", "GENERIC_ARCHIVE", 0.30)

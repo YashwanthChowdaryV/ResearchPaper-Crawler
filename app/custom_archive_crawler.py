@@ -55,6 +55,42 @@ DEFAULT_HEADERS = {
 }
 
 
+def _select_direct_pdf_candidates(
+    entries: list[dict[str, Any]],
+    kw_low: str,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """Pre-filter direct-PDF listing entries using grounded row/title/caption text.
+
+    Returns ``(ordered_candidates, unmatched_rich_count, rich_listing_no_match)``.
+    When most entries carry rich title/row hints (>=20 chars) and zero match ``kw_low``,
+    we avoid blindly downloading unrelated PDFs while reporting a keyword mismatch.
+    """
+    if not kw_low or not entries:
+        return entries, 0, False
+
+    matched: list[dict[str, Any]] = []
+    empty_hint: list[dict[str, Any]] = []
+    unmatched_rich: list[dict[str, Any]] = []
+    for entry in entries:
+        hint = (entry.get("title_hint") or "").strip()
+        ctx = (entry.get("row_context") or "").strip()
+        hay = f"{hint} {ctx} {entry.get('pdf_url') or ''}".casefold()
+        if kw_low in hay:
+            matched.append(entry)
+        elif len(ctx or hint) >= 20:
+            unmatched_rich.append(entry)
+        else:
+            empty_hint.append(entry)
+
+    if matched:
+        return matched, len(unmatched_rich), False
+
+    rich_ratio = len(unmatched_rich) / max(1, len(entries))
+    if rich_ratio >= 0.70:
+        return [], len(unmatched_rich), True
+    return empty_hint + unmatched_rich, len(unmatched_rich), False
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -478,8 +514,12 @@ class CustomArchiveCrawler:
         # Mode A: Direct-PDF archives (dLibra/PAN, TQMP, Joomla/OJAFR)
         # ---------------------------------------------------------
         if adapter.direct_pdf_mode:
-            pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
-            diagnostics["pdf_candidates_found"] = len(pdf_entries)
+            all_pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
+            diagnostics["pdf_candidates_found"] = len(all_pdf_entries)
+            pdf_entries, unmatched_rich_cnt, rich_no_match = _select_direct_pdf_candidates(all_pdf_entries, kw_low)
+            if rich_no_match:
+                diagnostics["pdfs_checked_no_keyword_match"] += unmatched_rich_cnt
+                diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_KEYWORD_MATCH_IN_LISTING"
             max_pdf_attempts = max(max_pdf_limit * 2, max_pdf_limit)
             attempts = 0
             for entry in pdf_entries:
@@ -806,6 +846,13 @@ class CustomArchiveCrawler:
                         if has_rich_preview and kw_low not in preview_hay:
                             diagnostics["pdfs_checked_no_keyword_match"] += 1
                             continue
+                        if not has_rich_preview:
+                            # Check substantial visible article HTML body before downloading PDF (e.g. SSMJ).
+                            body_node = art_soup.select_one("main, article, #content, .content, .entry-content") or art_soup.body
+                            body_txt = re.sub(r"\s+", " ", body_node.get_text(" ", strip=True)).strip() if body_node else ""
+                            if len(body_txt) >= 400 and kw_low not in f"{preview_hay} {body_txt}".casefold():
+                                diagnostics["pdfs_checked_no_keyword_match"] += 1
+                                continue
 
                     pdf_info = None
                     pdf_cands = adapter.discover_pdfs(art_soup, art_final_url)
@@ -1042,8 +1089,12 @@ class CustomArchiveCrawler:
                 if persist_to_firestore and pdf_info:
                     self._persist_record(start_url, pdf_info, parsed, keyword, diagnostics)
 
-            # Direct-PDF fallback for issue pages with zero HTML article links (e.g., MPPT).
-            for entry in dedup_fb_pdfs:
+            # Direct-PDF fallback for issue pages with zero HTML article links (e.g., MPPT, Hippocampus).
+            fb_entries, fb_unmatched, fb_rich_no_match = _select_direct_pdf_candidates(dedup_fb_pdfs, kw_low)
+            if fb_rich_no_match:
+                diagnostics["pdfs_checked_no_keyword_match"] += fb_unmatched
+                diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_KEYWORD_MATCH_IN_LISTING"
+            for entry in fb_entries:
                 if len(results) >= max_pdf_limit:
                     break
                 if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
