@@ -128,6 +128,9 @@ def test_cureus_and_hogrefe_public_fallbacks():
             "app.publisher_crawler.fetch_europe_pmc_articles", return_value=fake_epmc
         ), patch(
             "app.publisher_crawler.fetch_crossref_journal_works", return_value=fake_cr
+        ), patch(
+            "app.js_api_discovery.fetch_public_journal_api_fallback",
+            return_value={"records": [], "mode": None},
         ):
             async with PublisherCrawler(delay_seconds=0.0) as crawler:
                 cur = await crawler.crawl("https://www.cureus.com/", max_pdfs=1, persist_to_firestore=False)
