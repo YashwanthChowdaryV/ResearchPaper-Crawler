@@ -28,17 +28,124 @@ from app.publisher_public_sources import (
     fetch_europe_pmc_articles,
     fetch_oai_pmh_records,
     fetch_plos_articles,
+    record_matches_journal_identity,
 )
 
-# Verified official public API fallbacks (zero bypassing of access gates).
-_CROSSREF_FALLBACK_SPECS: dict[str, dict[str, str]] = {
-    "ATYPON_LITERATUM": {"issn": "1016-9040"},
-    "INGENTA": {"issn": "1742-6464"},
-    "SILVERCHAIR": {"prefix": "10.17744"},
-    "AAN_NEUROLOGY": {"issn": "0028-3878"},
-    "MEDWIN": {"prefix": "10.23880"},
-    "JNS": {"query_title": "Journal of Neurosurgery Case Lessons"},
-}
+# Journal-scoped public API fallback specifications (never keyed by platform family!).
+# Prevents a blocked journal from silently inheriting another journal's ISSN/DOI prefix.
+_JOURNAL_FALLBACK_SPECS: tuple[dict[str, str], ...] = (
+    {
+        "host": "econtent.hogrefe.com",
+        "path_prefix": "/loi/epo",
+        "issn": "1016-9040",
+        "expected_issn": "1016-9040",
+        "expected_container_title": "European Psychologist",
+    },
+    {
+        "host": "ingentaconnect.com",
+        "path_prefix": "/content/napicu/jpic",
+        "issn": "1742-6464",
+        "expected_issn": "1742-6464",
+        "expected_container_title": "Journal of Psychiatric Intensive Care",
+    },
+    {
+        "host": "scholarlypublishingcollective.org",
+        "path_prefix": "/amhca/jmhc",
+        "prefix": "10.17744",
+        "expected_container_title": "Journal of Mental Health Counseling",
+    },
+    {
+        "host": "neurology.org",
+        "exact_host": "true",
+        "path_prefix": "/",
+        "allowed_paths": "/|/loi/wnl|/toc/wnl|/content/wnl",
+        "issn": "0028-3878",
+        "expected_issn": "0028-3878",
+        "expected_container_title": "Neurology",
+    },
+    {
+        "host": "medwinpublishers.com",
+        "path_prefix": "/journals/act",
+        "prefix": "10.23880",
+        "expected_doi_prefix": "10.23880/act",
+    },
+    {
+        "host": "thejns.org",
+        "path_prefix": "/caselessons",
+        "query_title": "Journal of Neurosurgery Case Lessons",
+        "expected_container_title": "Journal of Neurosurgery: Case Lessons",
+    },
+)
+
+_ISSN_EXTRACT_RE = re.compile(r"\b(\d{4}-\d{3}[\dXx])\b")
+
+
+def extract_journal_identity_from_html(html_text: str | None) -> dict[str, str]:
+    """Extract trustworthy journal-level ISSN / title meta tags when present."""
+    if not html_text or detect_anti_bot_challenge(html_text):
+        return {}
+    soup = BeautifulSoup(html_text[:80000], "lxml")
+    found_issn = None
+    for meta_name in ("citation_issn", "prism.issn", "prism.eissn", "dc.identifier"):
+        for tag in soup.find_all("meta", attrs={"name": re.compile(f"^{re.escape(meta_name)}$", re.I)}):
+            val = (tag.get("content") or "").strip()
+            if not val:
+                continue
+            if meta_name == "dc.identifier" and "issn" not in val.lower() and not re.fullmatch(r"\d{4}-\d{3}[\dXx]", val):
+                continue
+            m = _ISSN_EXTRACT_RE.search(val)
+            if m:
+                found_issn = m.group(1).upper()
+                break
+        if found_issn:
+            break
+    if not found_issn:
+        return {}
+    spec: dict[str, str] = {
+        "issn": found_issn,
+        "expected_issn": found_issn,
+        "source": "html_meta_issn",
+    }
+    title_tag = soup.find("meta", attrs={"name": re.compile(r"^citation_journal_title$", re.I)})
+    if title_tag and (title_tag.get("content") or "").strip():
+        spec["expected_container_title"] = (title_tag.get("content") or "").strip()
+    return spec
+
+
+def resolve_journal_fallback_spec(start_url: str, html_text: str | None = None) -> dict[str, str] | None:
+    """Resolve a Crossref/EPMC fallback spec strictly for the *requested* journal.
+
+    Returns ``None`` whenever journal identity cannot be established safely
+    (never falls back to another journal sharing the same platform family).
+    """
+    parsed = urlparse((start_url or "").strip())
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path = (parsed.path or "/").lower().rstrip("/") or "/"
+
+    for spec in _JOURNAL_FALLBACK_SPECS:
+        target_host = spec["host"].lower().removeprefix("www.")
+        host_match = (host == target_host) if spec.get("exact_host") == "true" else (host == target_host or host.endswith(f".{target_host}"))
+        if not host_match:
+            continue
+
+        allowed_paths = spec.get("allowed_paths")
+        if allowed_paths:
+            prefixes = [p.strip().lower().rstrip("/") or "/" for p in allowed_paths.split("|")]
+            if not any(path == p or (p != "/" and path.startswith(p + "/")) for p in prefixes):
+                continue
+        else:
+            p_pref = (spec.get("path_prefix") or "/").lower().rstrip("/") or "/"
+            if p_pref != "/" and not (path == p_pref or path.startswith(p_pref + "/")):
+                continue
+
+        out = dict(spec)
+        out.setdefault("source", "journal_url_map")
+        return out
+
+    meta_spec = extract_journal_identity_from_html(html_text)
+    if meta_spec:
+        return meta_spec
+    return None
 
 _EPMC_FALLBACK_QUERIES: dict[str, str] = {
     "CUREUS": 'JOURNAL:"Cureus" AND OPEN_ACCESS:Y',
@@ -123,14 +230,20 @@ class PublisherCrawler:
         self.timeout = timeout_seconds if timeout_seconds is not None else settings.request_timeout_seconds
         self.delay = delay_seconds if delay_seconds is not None else max(1.0, settings.request_delay_seconds)
         self.client: httpx.AsyncClient | None = None
+        self._js_engine: Any = None
 
     async def __aenter__(self):
         self.client = httpx.AsyncClient(headers=DEFAULT_HEADERS, timeout=self.timeout, follow_redirects=True)
         return self
 
     async def __aexit__(self, *args):
-        if self.client:
-            await self.client.aclose()
+        try:
+            if self._js_engine is not None:
+                await self._js_engine.close()
+                self._js_engine = None
+        finally:
+            if self.client:
+                await self.client.aclose()
 
     async def _get(self, url: str) -> httpx.Response:
         assert self.client is not None
@@ -149,27 +262,85 @@ class PublisherCrawler:
                 await asyncio.sleep(2 ** attempt)
         raise RuntimeError(f"Failed after retries: {url}")
 
-    async def _render_js_page(self, url: str) -> str | None:
-        """Render a pure client-side SPA page (Angular/Nuxt) with Playwright.
+    async def _render_js_page(
+        self,
+        url: str,
+        *,
+        wait_selector: str | None = None,
+        wait_ms: int = 800,
+        diagnostics: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Render a client-side SPA page via the shared ``JsBrowserEngine``.
 
-        Used ONLY when an adapter sets ``requires_js_rendering = True`` AND the
-        normal HTTP fetch returned 200 without anti-bot challenges. Never used
-        to bypass Cloudflare, CAPTCHA, or WAF protections.
+        Reuses one headless Chromium instance per crawl, uses ``domcontentloaded``
+        with bounded selector/content waits (never ``networkidle``), handles
+        ``TargetClosedError`` safely, and records structured diagnostics instead
+        of swallowing exceptions silently. Never used to bypass anti-bot gates.
         """
-        try:
-            from playwright.async_api import async_playwright
+        from app.js_browser_engine import JsBrowserEngine
 
-            async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=True)
-                try:
-                    page = await browser.new_page(user_agent=DEFAULT_HEADERS["User-Agent"])
-                    await page.goto(url, wait_until="networkidle", timeout=int(self.timeout * 1000))
-                    await page.wait_for_timeout(1000)
-                    return await page.content()
-                finally:
-                    await browser.close()
-        except Exception:
+        if self._js_engine is None:
+            self._js_engine = JsBrowserEngine(
+                timeout_seconds=min(float(self.timeout), 30.0),
+                user_agent=DEFAULT_HEADERS["User-Agent"],
+                headless=True,
+            )
+
+        try:
+            res = await self._js_engine.render_page(
+                url,
+                wait_selector=wait_selector,
+                wait_ms=wait_ms,
+                scroll_count=0,
+                capture_json=False,
+            )
+        except Exception as exc:
+            err_name = type(exc).__name__
+            fcat = "TARGET_CLOSED" if "TargetClosed" in err_name else classify_failure(error=exc)
+            if diagnostics is not None:
+                diagnostics.setdefault("errors", []).append({
+                    "phase": "js_render",
+                    "url": url,
+                    "error": f"{err_name}: {str(exc)[:220]}",
+                    "failure_category": fcat,
+                })
+                diagnostics["js_render_failures"] = diagnostics.get("js_render_failures", 0) + 1
             return None
+
+        if res.restriction:
+            if diagnostics is not None:
+                diagnostics["failure_category"] = diagnostics.get("failure_category") or "ANTI_BOT_CHALLENGE"
+                diagnostics.setdefault("errors", []).append({
+                    "phase": "js_render",
+                    "url": res.final_url or url,
+                    "challenge": res.restriction,
+                    "failure_category": "ANTI_BOT_CHALLENGE",
+                })
+            return None
+
+        if res.error:
+            if diagnostics is not None:
+                diagnostics.setdefault("errors", []).append({
+                    "phase": "js_render",
+                    "url": res.final_url or url,
+                    "error": res.error,
+                    "failure_category": res.error_type or "BROWSER_ERROR",
+                })
+                diagnostics["js_render_failures"] = diagnostics.get("js_render_failures", 0) + 1
+            return None
+
+        if not (res.html or "").strip():
+            if diagnostics is not None:
+                diagnostics.setdefault("errors", []).append({
+                    "phase": "js_render",
+                    "url": res.final_url or url,
+                    "error": "Empty HTML content returned after JS rendering",
+                    "failure_category": "EMPTY_RENDERED_CONTENT",
+                })
+                diagnostics["js_render_failures"] = diagnostics.get("js_render_failures", 0) + 1
+            return None
+
+        return res.html
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
         assert self.client is not None
@@ -199,6 +370,7 @@ class PublisherCrawler:
         keyword: str,
         max_pdfs: int,
         diagnostics: dict[str, Any],
+        home_html: str | None = None,
     ) -> dict[str, Any] | None:
         """Use permitted official public APIs/OAI-PMH when direct pages are gated."""
         platform_name = identification.get("platform") or "UNKNOWN"
@@ -248,8 +420,8 @@ class PublisherCrawler:
                         discovered_count=data.get("hit_count", len(recs)),
                     )
 
-            if platform_name in _CROSSREF_FALLBACK_SPECS:
-                spec = _CROSSREF_FALLBACK_SPECS[platform_name]
+            spec = resolve_journal_fallback_spec(start_url, home_html)
+            if spec is not None:
                 # Prefer official ISSN-scoped Europe PMC OA + NCBI EFetch JATS XML when available
                 # because Crossref Works API never exposes author email addresses.
                 if spec.get("issn"):
@@ -285,14 +457,45 @@ class PublisherCrawler:
                     spec.get("prefix"),
                     spec.get("query_title"),
                     limit,
+                    25.0,
+                    spec.get("expected_issn") or spec.get("issn"),
+                    spec.get("expected_doi_prefix"),
+                    spec.get("expected_container_title"),
                 )
-                recs = data.get("records") or []
+                rejected = int(data.get("rejected_count") or 0)
+                if rejected:
+                    diagnostics["crossref_identity_rejected"] = diagnostics.get("crossref_identity_rejected", 0) + rejected
+                raw_recs = data.get("records") or []
+                # Defense-in-depth identity check before accepting fallback records.
+                recs = [
+                    r for r in raw_recs
+                    if record_matches_journal_identity(
+                        r,
+                        expected_issn=spec.get("expected_issn") or spec.get("issn"),
+                        expected_doi_prefix=spec.get("expected_doi_prefix"),
+                        expected_container_title=spec.get("expected_container_title"),
+                        require_positive_match=bool(spec.get("prefix") or spec.get("query_title")),
+                    )
+                ]
                 if recs:
                     return self._format_fallback_result(
                         start_url, identification, adapter_name, recs,
                         diagnostics, "METADATA_ONLY", "CROSSREF_METADATA",
                         discovered_count=data.get("total_results", len(recs)),
                     )
+                diagnostics["errors"].append({
+                    "phase": "public_api_fallback",
+                    "url": start_url,
+                    "error": "CROSSREF_NO_IDENTITY_VERIFIED_RECORDS",
+                    "failure_category": "FALLBACK_IDENTITY_UNVERIFIED",
+                })
+            elif platform_name in ("ATYPON_LITERATUM", "INGENTA", "SILVERCHAIR", "AAN_NEUROLOGY", "MEDWIN", "JNS"):
+                diagnostics["errors"].append({
+                    "phase": "public_api_fallback",
+                    "url": start_url,
+                    "error": f"No verified journal-level fallback spec for {start_url} (refusing cross-journal substitution)",
+                    "failure_category": "FALLBACK_IDENTITY_UNKNOWN",
+                })
         except Exception as exc:
             diagnostics["errors"].append({
                 "phase": "public_api_fallback",
@@ -394,14 +597,18 @@ class PublisherCrawler:
             })
             if enable_public_api_fallback:
                 fb = await self._try_public_api_fallback(
-                    home_url, identification, adapter.name, keyword, max_pdfs, diagnostics
+                    home_url, identification, adapter.name, keyword, max_pdfs, diagnostics, home_html=home_html
                 )
                 if fb is not None:
                     return fb
             return self._empty_result(start_url, identification["platform"], adapter.name, diagnostics, identification)
 
         if adapter.requires_js_rendering:
-            rendered = await self._render_js_page(home_url)
+            rendered = await self._render_js_page(
+                home_url,
+                wait_selector=getattr(adapter, "wait_selector", None),
+                diagnostics=diagnostics,
+            )
             if rendered and not detect_anti_bot_challenge(rendered):
                 home_html = rendered
                 home_soup = BeautifulSoup(home_html, "lxml")
@@ -433,7 +640,11 @@ class PublisherCrawler:
                     diagnostics["failure_category"] = "ANTI_BOT_CHALLENGE"
                     break
                 if adapter.requires_js_rendering:
-                    rendered_l = await self._render_js_page(str(l_resp.url))
+                    rendered_l = await self._render_js_page(
+                        str(l_resp.url),
+                        wait_selector=getattr(adapter, "wait_selector", None),
+                        diagnostics=diagnostics,
+                    )
                     if rendered_l and not detect_anti_bot_challenge(rendered_l):
                         l_html = rendered_l
                 l_soup = BeautifulSoup(l_html, "lxml")
@@ -490,7 +701,11 @@ class PublisherCrawler:
                     continue
 
                 if adapter.requires_js_rendering:
-                    rendered_art = await self._render_js_page(art_final_url)
+                    rendered_art = await self._render_js_page(
+                        art_final_url,
+                        wait_selector=getattr(adapter, "wait_selector", None),
+                        diagnostics=diagnostics,
+                    )
                     if rendered_art and not detect_anti_bot_challenge(rendered_art):
                         art_html = rendered_art
                 art_soup = BeautifulSoup(art_html, "lxml")
@@ -671,7 +886,7 @@ class PublisherCrawler:
             in {"BROWSER_VERIFICATION_GATE", "ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "NO_ARTICLES_FOUND"}
         ):
             fb = await self._try_public_api_fallback(
-                home_url, identification, adapter.name, keyword, max_pdfs, diagnostics
+                home_url, identification, adapter.name, keyword, max_pdfs, diagnostics, home_html=home_html
             )
             if fb is not None:
                 return fb

@@ -86,9 +86,19 @@ def classify_site_status(
         return "METADATA_ONLY"
     if "PARTIAL_EXTRACTION" in paper_statuses:
         return "PARTIAL_EXTRACTION"
-    if direct_access_status in ("BLOCKED_OR_RESTRICTED", "HTTP_403_BLOCKED", "ANTI_BOT_CHALLENGE", "BROWSER_VERIFICATION_GATE"):
+    if direct_access_status in (
+        "BLOCKED_OR_RESTRICTED", "HTTP_403_BLOCKED", "ANTI_BOT_CHALLENGE",
+        "BROWSER_VERIFICATION_GATE", "HTTP_307_REDIRECT_GATE", "HTTP_REDIRECT_GATE",
+    ):
         return "BLOCKED_OR_RESTRICTED"
-    if reason_up in ("ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE", "CLOUDFLARE_OR_ANTI_BOT_403"):
+    if any(
+        tok in reason_up
+        for tok in (
+            "ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE",
+            "CLOUDFLARE_OR_ANTI_BOT_403", "HTTP_307_REDIRECT_GATE", "HTTP_REDIRECT_GATE",
+            "REDIRECT_GATE", "SUCURI", "ACCESS_GATE",
+        )
+    ):
         return "BLOCKED_OR_RESTRICTED"
     if "PDF_DOWNLOADED_PROCESSING_FAILED" in reason_up:
         return "FAILED"

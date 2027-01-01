@@ -44,7 +44,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run compilation, CSV schema check, and all 28 offline regression suites
+      - name: Run compilation, CSV schema check, and all 29 offline regression suites
         run: python scripts/run_all_tests.py
 
       - name: Verify repository working tree stayed clean

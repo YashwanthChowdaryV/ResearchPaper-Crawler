@@ -1,11 +1,14 @@
 
 import hashlib
+import ipaddress
+import os
 import time
 import requests
 
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import firebase_admin
 from firebase_admin import credentials
@@ -13,6 +16,68 @@ from google.auth.transport.requests import Request
 
 from app.config import settings
 from app.author_merger import normalize_author_key, is_bad_title
+
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def resolve_firestore_emulator_base_url(
+    emulator_host: str | None,
+    project_id: str | None,
+) -> str | None:
+    """Validate opt-in ``FIRESTORE_EMULATOR_HOST`` and return an emulator REST base URL.
+
+    Strictly restricts emulator routing to loopback hosts (``127.0.0.1``,
+    ``localhost``, ``::1``) with an explicit port ``1..65535`` so production
+    traffic can never be accidentally redirected. Returns ``None`` when unset.
+    """
+    raw = (emulator_host or "").strip()
+    if not raw:
+        return None
+    if not project_id or not str(project_id).strip():
+        raise ValueError("FIREBASE_PROJECT_ID must be set when FIRESTORE_EMULATOR_HOST is configured.")
+
+    if "://" in raw:
+        parsed = urlparse(raw)
+        if parsed.scheme.lower() != "http":
+            raise ValueError(f"FIRESTORE_EMULATOR_HOST must use plain http:// or host:port, got scheme '{parsed.scheme}'.")
+        if parsed.username or parsed.password:
+            raise ValueError("FIRESTORE_EMULATOR_HOST must not contain credentials.")
+        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            raise ValueError("FIRESTORE_EMULATOR_HOST must not contain a path, query, or fragment.")
+        host = parsed.hostname
+        port = parsed.port
+    else:
+        parsed = urlparse(f"http://{raw}")
+        if parsed.username or parsed.password:
+            raise ValueError("FIRESTORE_EMULATOR_HOST must not contain credentials.")
+        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            raise ValueError("FIRESTORE_EMULATOR_HOST must not contain a path, query, or fragment.")
+        host = parsed.hostname
+        port = parsed.port
+
+    if not host or port is None or not (1 <= port <= 65535):
+        raise ValueError(f"Invalid FIRESTORE_EMULATOR_HOST '{raw}'; expected loopback host:port.")
+
+    host_norm = host.lower().strip("[]")
+    is_loopback = host_norm in _LOOPBACK_HOSTS
+    if not is_loopback:
+        try:
+            is_loopback = ipaddress.ip_address(host_norm).is_loopback
+        except ValueError:
+            is_loopback = False
+
+    if not is_loopback:
+        raise ValueError(
+            f"Refusing non-loopback FIRESTORE_EMULATOR_HOST '{host}'. "
+            "Only loopback emulator hosts (127.0.0.1, localhost, ::1) are allowed."
+        )
+
+    formatted_host = f"[{host_norm}]:{port}" if ":" in host_norm else f"{host_norm}:{port}"
+    return (
+        f"http://{formatted_host}/v1/projects/"
+        f"{str(project_id).strip()}/databases/(default)/documents"
+    )
 
 
 class FirebaseStore:
@@ -25,6 +90,7 @@ class FirebaseStore:
         self.project_id = None
         self.base_url = None
         self.session = None
+        self.emulator_mode = False
 
     def initialize(self):
         if self.initialized:
@@ -33,7 +99,21 @@ class FirebaseStore:
         if not settings.firebase_project_id:
             raise RuntimeError("Set FIREBASE_PROJECT_ID in .env.")
 
+        emulator_url = resolve_firestore_emulator_base_url(
+            os.environ.get("FIRESTORE_EMULATOR_HOST"),
+            settings.firebase_project_id,
+        )
+        if emulator_url is not None:
+            self.session = requests.Session()
+            self.credentials = None
+            self.project_id = settings.firebase_project_id
+            self.base_url = emulator_url
+            self.emulator_mode = True
+            self.initialized = True
+            return
+
         self.session = requests.Session()
+        self.emulator_mode = False
 
         try:
             self.app = firebase_admin.get_app()
@@ -65,6 +145,9 @@ class FirebaseStore:
         self.initialized = True
 
     def _headers(self):
+        if self.emulator_mode:
+            return {"Content-Type": "application/json"}
+
         if not self.credentials.valid:
             self.credentials.refresh(Request())
 
@@ -131,7 +214,7 @@ class FirebaseStore:
                 )
 
                 # Refresh authentication once if the token is rejected.
-                if response.status_code == 401 and not auth_refreshed:
+                if response.status_code == 401 and not auth_refreshed and not self.emulator_mode:
                     self.credentials.refresh(Request())
                     auth_refreshed = True
                     continue
@@ -189,7 +272,7 @@ class FirebaseStore:
                 response = self.session.get(url, headers=self._headers(), timeout=30)
                 if response.status_code == 404:
                     return None
-                if response.status_code == 401 and not auth_refreshed:
+                if response.status_code == 401 and not auth_refreshed and not self.emulator_mode:
                     self.credentials.refresh(Request())
                     auth_refreshed = True
                     continue

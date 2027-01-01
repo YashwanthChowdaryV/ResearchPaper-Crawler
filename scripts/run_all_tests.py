@@ -1,4 +1,4 @@
-"""Unified sequential regression test runner for all 28 ResearchPaper-Crawler suites.
+"""Unified sequential regression test runner for all 29 ResearchPaper-Crawler suites.
 
 Guarantees:
   - Executes every ``tests/test_*.py`` suite sequentially in an isolated subprocess
@@ -26,7 +26,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = REPO_ROOT / "tests"
 
-# Canonical ordered list of all 28 regression suites (sequential execution).
+# Canonical ordered list of all 29 regression suites (sequential execution).
 EXPECTED_SUITES: tuple[str, ...] = (
     "test_ojs_model_robustness.py",
     "test_spreadsheet_regressions.py",
@@ -56,6 +56,7 @@ EXPECTED_SUITES: tuple[str, ...] = (
     "test_phase_d_guardrails.py",
     "test_phase_e_discovery.py",
     "test_phase_f_persistence.py",
+    "test_phase_h_correctness.py",
 )
 
 _CHILD_BOOTSTRAP = r"""

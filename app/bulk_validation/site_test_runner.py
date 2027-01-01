@@ -419,7 +419,7 @@ async def _execute_engine(
         strat = str(raw.get("source_strategy") or "")
         fc = str(diag.get("failure_category") or "")
         fb = strat if any(k in strat.upper() for k in ("EUROPE_PMC", "CROSSREF", "OAI", "PLOS")) else "NONE"
-        direct = "BLOCKED_OR_RESTRICTED" if fc in ("ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE") else "ACCESSIBLE"
+        direct = "BLOCKED_OR_RESTRICTED" if fc in ("ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE", "HTTP_307_REDIRECT_GATE", "HTTP_REDIRECT_GATE") else "ACCESSIBLE"
         recs = list(raw.get("results") or [])
         return {
             "discovered_articles": int(raw.get("discovered_article_count") or len(recs)),
@@ -451,7 +451,7 @@ async def _execute_engine(
             )
         diag = raw.get("diagnostics") or {}
         fc = str(diag.get("failure_category") or "")
-        direct = "BLOCKED_OR_RESTRICTED" if fc in ("ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE") else "ACCESSIBLE"
+        direct = "BLOCKED_OR_RESTRICTED" if fc in ("ANTI_BOT_CHALLENGE", "HTTP_403_BLOCKED", "BROWSER_VERIFICATION_GATE", "HTTP_307_REDIRECT_GATE", "HTTP_REDIRECT_GATE") else "ACCESSIBLE"
         recs = list(raw.get("results") or [])
         return {
             "discovered_articles": int(raw.get("discovered_article_count") or len(recs)),

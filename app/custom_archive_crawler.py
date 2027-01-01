@@ -485,16 +485,34 @@ class CustomArchiveCrawler:
         adapter = get_custom_adapter(identification)
 
         challenge = detect_anti_bot_challenge(home_html)
+        redirect_location = (home_resp.headers.get("location") or "").strip()
         is_sucuri_307 = home_resp.status_code == 307 and "sucuri" in (home_resp.headers.get("server") or "").lower()
-        if challenge or is_sucuri_307 or home_resp.status_code in (401, 403, 503):
-            fcat = "HTTP_307_REDIRECT_GATE" if is_sucuri_307 else ("ANTI_BOT_CHALLENGE" if challenge else classify_failure(status_code=home_resp.status_code))
+        is_gate_redirect = (
+            home_resp.status_code in (301, 302, 303, 307, 308)
+            and any(
+                tok in redirect_location.lower()
+                for tok in ("challenge", "captcha", "sucuri", "cloudflare", "cdn-cgi", "verify", "blocked", "access-denied")
+            )
+        )
+        if challenge or is_sucuri_307 or is_gate_redirect or home_resp.status_code in (401, 403, 503):
+            fcat = (
+                "HTTP_307_REDIRECT_GATE"
+                if (is_sucuri_307 or (home_resp.status_code == 307 and is_gate_redirect))
+                else ("HTTP_REDIRECT_GATE" if is_gate_redirect else ("ANTI_BOT_CHALLENGE" if challenge else classify_failure(status_code=home_resp.status_code)))
+            )
             diagnostics["failure_category"] = fcat
-            diagnostics["errors"].append({
+            diagnostics["http_status"] = home_resp.status_code
+            if redirect_location:
+                diagnostics["redirect_location"] = redirect_location
+            err_entry: dict[str, Any] = {
                 "url": home_url,
                 "status_code": home_resp.status_code,
                 "challenge": challenge,
                 "failure_category": fcat,
-            })
+            }
+            if redirect_location:
+                err_entry["redirect_location"] = redirect_location
+            diagnostics["errors"].append(err_entry)
             return self._empty_result(start_url, diagnostics, identification, adapter.name)
 
         if adapter.requires_js_rendering:
