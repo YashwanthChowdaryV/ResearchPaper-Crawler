@@ -18,7 +18,9 @@ from app.author_email_extractor import (
     classify_email,
     is_editorial_email,
 )
+from app.config import settings
 from app.metadata_extractor import extract_pdf_metadata
+from app.pdf_guard import run_pdf_task_sync
 from app.publisher_metadata import (
     clean_display_text,
     extract_publisher_html_metadata,
@@ -174,7 +176,12 @@ def parse_publisher_article(
         pdf_obj = Path(pdf_path)
         if pdf_obj.is_file():
             try:
-                pdf_meta = extract_pdf_metadata(pdf_obj, pdf_url=pdf_url)
+                pdf_meta = run_pdf_task_sync(
+                    extract_pdf_metadata,
+                    pdf_obj,
+                    pdf_url=pdf_url,
+                    timeout=float(settings.pdf_processing_timeout_seconds),
+                )
                 warnings.extend(pdf_meta.get("warnings") or [])
                 trace_steps.append({
                     "strategy": "PDF_OCR",
@@ -182,6 +189,9 @@ def parse_publisher_article(
                 })
                 if pdf_meta.get("title"):
                     trace_steps.append({"strategy": "PDF_LAYOUT", "status": "succeeded"})
+            except TimeoutError as exc:
+                trace_steps.append({"strategy": "PDF_LAYOUT", "status": "timeout"})
+                warnings.append(f"PDF_PROCESSING_TIMEOUT: {str(exc)[:180]}")
             except Exception as exc:
                 trace_steps.append({"strategy": "PDF_LAYOUT", "status": "failed"})
                 warnings.append(f"PDF extraction failed: {type(exc).__name__}: {exc}")

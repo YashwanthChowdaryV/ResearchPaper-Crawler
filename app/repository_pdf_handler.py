@@ -17,8 +17,10 @@ from typing import Any
 
 import httpx
 
+from app.config import settings
 from app.metadata_extractor import extract_pdf_metadata
 from app.ojs import _retry_after_seconds, detect_anti_bot_challenge
+from app.pdf_guard import PdfTooLargeError, run_pdf_task_async, stream_download_pdf_bytes
 
 PDF_SIGNATURE = b"%PDF-"
 DEFAULT_MAX_PDF_BYTES = 50 * 1024 * 1024  # 50 MB safety cap
@@ -74,12 +76,16 @@ class RepositoryPdfHandler:
     def __init__(
         self,
         output_dir: Path | str,
-        max_file_size_bytes: int = DEFAULT_MAX_PDF_BYTES,
+        max_file_size_bytes: int | None = None,
         timeout_seconds: float = 25.0,
         retries: int = 2,
     ):
         self.output_dir = Path(output_dir)
-        self.max_file_size_bytes = int(max_file_size_bytes)
+        self.max_file_size_bytes = int(
+            max_file_size_bytes
+            if max_file_size_bytes is not None
+            else getattr(settings, "max_pdf_bytes", DEFAULT_MAX_PDF_BYTES)
+        )
         self.timeout_seconds = float(timeout_seconds)
         self.retries = int(retries)
         self._seen_urls: dict[str, dict[str, Any]] = {}
@@ -129,41 +135,38 @@ class RepositoryPdfHandler:
             cached["download_result"] = "DUPLICATE_SKIPPED" if cached.get("pdf_signature_valid") else cached.get("download_result", "FAILED")
             return cached
 
-        resp: httpx.Response | None = None
-        last_exc: Exception | None = None
-        for attempt in range(self.retries + 1):
-            try:
-                resp = await client.get(pdf_url, follow_redirects=True, timeout=self.timeout_seconds)
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.retries:
-                    wait_s = _retry_after_seconds(resp, float(2 ** attempt)) if resp.status_code in (429, 503) else float(2 ** attempt)
-                    await asyncio.sleep(min(wait_s, 8.0))
-                    continue
-                break
-            except (httpx.TransportError, httpx.TimeoutException) as exc:
-                last_exc = exc
-                if attempt >= self.retries:
-                    break
-                await asyncio.sleep(min(float(2 ** attempt), 5.0))
-
-        if resp is None:
-            reason = f"{type(last_exc).__name__}" if last_exc else "NETWORK_ERROR"
+        try:
+            content, status_code, resolved_url, resp_headers = await stream_download_pdf_bytes(
+                client,
+                pdf_url,
+                max_bytes=self.max_file_size_bytes,
+                timeout=self.timeout_seconds,
+                retries=self.retries,
+                retry_after_fn=_retry_after_seconds,
+                follow_redirects=True,
+            )
+        except PdfTooLargeError as exc:
+            base_result["failure_reason"] = "PDF_EXCEEDS_MAX_SIZE"
+            base_result["error"] = str(exc)[:200]
+            return base_result
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            reason = f"{type(exc).__name__}"
             base_result["failure_reason"] = reason
-            base_result["error"] = f"{reason}: {last_exc}" if last_exc else reason
+            base_result["error"] = f"{reason}: {exc}"
             return base_result
 
-        base_result["http_status"] = resp.status_code
-        base_result["resolved_url"] = str(resp.url)
-        base_result["final_url"] = str(resp.url)
-        ct = resp.headers.get("content-type", "")
+        base_result["http_status"] = status_code
+        base_result["resolved_url"] = resolved_url
+        base_result["final_url"] = resolved_url
+        ct = resp_headers.get("content-type", "")
         base_result["content_type"] = ct
 
-        if resp.status_code != 200:
-            reason = f"HTTP_{resp.status_code}"
+        if status_code != 200:
+            reason = f"HTTP_{status_code}"
             base_result["failure_reason"] = reason
             base_result["error"] = reason
             return base_result
 
-        content = resp.content or b""
         base_result["file_size"] = len(content)
         base_result["size_bytes"] = len(content)
 
@@ -186,7 +189,7 @@ class RepositoryPdfHandler:
         if digest in self._seen_hashes:
             cached = dict(self._seen_hashes[digest])
             cached["original_url"] = pdf_url
-            cached["resolved_url"] = str(resp.url)
+            cached["resolved_url"] = resolved_url
             cached["duplicate_skipped"] = True
             cached["download_result"] = "DUPLICATE_SKIPPED"
             self._seen_urls[pdf_url] = cached
@@ -202,23 +205,33 @@ class RepositoryPdfHandler:
         base_result["download_result"] = "SUCCESS"
 
         if extract_text_meta:
-            try:
+            def _inspect_and_extract() -> tuple[int, dict[str, Any]]:
                 import fitz
 
                 with fitz.open(out_path) as doc:
-                    page_count = len(doc)
+                    pcount = len(doc)
+                meta = extract_pdf_metadata(out_path, pdf_url=base_result["resolved_url"]) if pcount > 0 else {}
+                return pcount, meta
+
+            try:
+                page_count, pdf_meta = await run_pdf_task_async(
+                    _inspect_and_extract,
+                    timeout=float(settings.pdf_processing_timeout_seconds),
+                )
                 base_result["page_count"] = page_count
                 base_result["pdf_structure_valid"] = page_count > 0
                 if page_count <= 0:
                     base_result["failure_reason"] = "PDF_EMPTY_PAGE_TREE"
+                else:
+                    base_result["pdf_metadata"] = pdf_meta
+            except TimeoutError as exc:
+                base_result["pdf_metadata_error"] = f"PDF_PROCESSING_TIMEOUT: {exc}"
+                base_result["failure_reason"] = "PDF_PROCESSING_TIMEOUT"
             except Exception as exc:
                 base_result["page_count"] = 0
                 base_result["pdf_structure_valid"] = False
-                base_result["failure_reason"] = f"PDF_CORRUPT_STRUCTURE:{type(exc).__name__}"
-            try:
-                base_result["pdf_metadata"] = extract_pdf_metadata(out_path, pdf_url=base_result["resolved_url"])
-            except Exception as exc:
                 base_result["pdf_metadata_error"] = f"{type(exc).__name__}: {exc}"
+                base_result["failure_reason"] = f"PDF_CORRUPT_STRUCTURE:{type(exc).__name__}"
 
         self._seen_urls[pdf_url] = base_result
         self._seen_hashes[digest] = base_result

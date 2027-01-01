@@ -38,6 +38,7 @@ class BasePublisherAdapter:
     dom_selectors: dict[str, str] = {}
     default_listing_paths: tuple[str, ...] = ()
     requires_js_rendering: bool = False
+    wait_selector: str | None = None
     allow_pdf_subdomains: bool = False
 
     def seed_listing_urls(self, start_url: str, soup: BeautifulSoup | None = None) -> list[str]:
@@ -239,6 +240,7 @@ class NuxtPublisherAdapter(BasePublisherAdapter):
     name = "nuxt_publisher"
     platform_family = "NUXT_SSR"
     requires_js_rendering = True
+    wait_selector = "a[href*='/articles/'], a[href*='/volumes-and-issues/']"
     allow_pdf_subdomains = True
     article_patterns = (
         re.compile(r"/journals/[^/]+/articles/\d+/?$", re.I),

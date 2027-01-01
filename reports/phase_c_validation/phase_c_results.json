@@ -1,0 +1,212 @@
+{
+  "started_at": "2026-12-31T17:30:30.020037+00:00",
+  "completed_at": "2026-12-31T17:54:20.676705+00:00",
+  "keyword": "mental health",
+  "max_pdfs": 10,
+  "max_pages": 3,
+  "total_sites": 30,
+  "total_csv_rows": 656,
+  "csv_columns_verified": true,
+  "total_cap_violations": 0,
+  "total_timeouts": 1,
+  "patterns": [
+    {
+      "pattern": "PATTERN_1_OJS",
+      "websites_tested": 5,
+      "full_extraction": 3,
+      "partial": 1,
+      "blocked": 1,
+      "no_matching_papers": 0,
+      "failed_or_timeout": 0,
+      "discovered_articles": 178,
+      "pdfs_downloaded": 35,
+      "disk_pdfs_written": 21,
+      "cap_violations": 0,
+      "records_processed": 16,
+      "valid_titles": 16,
+      "authors_extracted": 86,
+      "published_emails": 184,
+      "matched_author_emails": 25,
+      "unassigned_emails": 159,
+      "ocr_records": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "avg_time_seconds": 72.49,
+      "title_sources": {
+        "HTML_CITATION": 12,
+        "JSON_LD": 2,
+        "PDF_LAYOUT": 2
+      },
+      "author_sources": {
+        "PDF_LAYOUT": 19,
+        "HTML_CITATION": 67
+      }
+    },
+    {
+      "pattern": "PATTERN_2_PUBLISHER",
+      "websites_tested": 5,
+      "full_extraction": 1,
+      "partial": 1,
+      "blocked": 0,
+      "no_matching_papers": 3,
+      "failed_or_timeout": 0,
+      "discovered_articles": 641885,
+      "pdfs_downloaded": 0,
+      "disk_pdfs_written": 0,
+      "cap_violations": 0,
+      "records_processed": 13,
+      "valid_titles": 13,
+      "authors_extracted": 65,
+      "published_emails": 3,
+      "matched_author_emails": 3,
+      "unassigned_emails": 0,
+      "ocr_records": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "avg_time_seconds": 27.84,
+      "title_sources": {
+        "CROSSREF_API": 10,
+        "JATS_XML": 2,
+        "NCBI_PMC_JATS_XML": 1
+      },
+      "author_sources": {
+        "CROSSREF_API": 55,
+        "JATS_XML": 10
+      }
+    },
+    {
+      "pattern": "PATTERN_3_CUSTOM_ARCHIVE",
+      "websites_tested": 5,
+      "full_extraction": 2,
+      "partial": 0,
+      "blocked": 1,
+      "no_matching_papers": 2,
+      "failed_or_timeout": 0,
+      "discovered_articles": 449,
+      "pdfs_downloaded": 22,
+      "disk_pdfs_written": 22,
+      "cap_violations": 0,
+      "records_processed": 2,
+      "valid_titles": 2,
+      "authors_extracted": 2,
+      "published_emails": 2,
+      "matched_author_emails": 2,
+      "unassigned_emails": 0,
+      "ocr_records": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "avg_time_seconds": 23.66,
+      "title_sources": {
+        "HTML_CARD": 1,
+        "HTML_CITATION": 1
+      },
+      "author_sources": {
+        "HTML_CARD": 1,
+        "HTML_CITATION": 1
+      }
+    },
+    {
+      "pattern": "PATTERN_4_MEDICAL_REPOSITORY",
+      "websites_tested": 5,
+      "full_extraction": 4,
+      "partial": 1,
+      "blocked": 0,
+      "no_matching_papers": 0,
+      "failed_or_timeout": 0,
+      "discovered_articles": 2537475,
+      "pdfs_downloaded": 17,
+      "disk_pdfs_written": 17,
+      "cap_violations": 0,
+      "records_processed": 50,
+      "valid_titles": 50,
+      "authors_extracted": 305,
+      "published_emails": 30,
+      "matched_author_emails": 21,
+      "unassigned_emails": 9,
+      "ocr_records": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "avg_time_seconds": 52.67,
+      "title_sources": {
+        "JATS_XML": 20,
+        "EUROPE_PMC_REST": 17,
+        "ZENODO_REST_API": 10,
+        "PREPRINTS_ORG_SUBJECT_HTML": 2,
+        "PREPRINTS_ORG_RSS": 1
+      },
+      "author_sources": {
+        "JATS_XML": 107,
+        "EUROPE_PMC_REST": 132,
+        "ZENODO_REST_API": 56,
+        "PREPRINTS_ORG_SUBJECT_HTML": 10
+      }
+    },
+    {
+      "pattern": "PATTERN_5_API_INDEX",
+      "websites_tested": 5,
+      "full_extraction": 2,
+      "partial": 2,
+      "blocked": 0,
+      "no_matching_papers": 0,
+      "failed_or_timeout": 1,
+      "discovered_articles": 6633765,
+      "pdfs_downloaded": 0,
+      "disk_pdfs_written": 14,
+      "cap_violations": 0,
+      "records_processed": 40,
+      "valid_titles": 40,
+      "authors_extracted": 138,
+      "published_emails": 21,
+      "matched_author_emails": 19,
+      "unassigned_emails": 2,
+      "ocr_records": 0,
+      "timeouts": 1,
+      "errors": 1,
+      "avg_time_seconds": 58.56,
+      "title_sources": {
+        "PUBMED_EFETCH_XML": 10,
+        "OPENALEX_API": 10,
+        "ARXIV_ATOM": 10,
+        "HAL_API": 10
+      },
+      "author_sources": {
+        "PUBMED_EFETCH_XML": 53,
+        "OPENALEX_API": 27,
+        "ARXIV_ATOM": 31,
+        "HAL_API": 27
+      }
+    },
+    {
+      "pattern": "PATTERN_6_JAVASCRIPT",
+      "websites_tested": 5,
+      "full_extraction": 1,
+      "partial": 2,
+      "blocked": 0,
+      "no_matching_papers": 2,
+      "failed_or_timeout": 0,
+      "discovered_articles": 43,
+      "pdfs_downloaded": 10,
+      "disk_pdfs_written": 10,
+      "cap_violations": 0,
+      "records_processed": 24,
+      "valid_titles": 24,
+      "authors_extracted": 49,
+      "published_emails": 13,
+      "matched_author_emails": 11,
+      "unassigned_emails": 2,
+      "ocr_records": 0,
+      "timeouts": 0,
+      "errors": 0,
+      "avg_time_seconds": 50.81,
+      "title_sources": {
+        "JS_JSON_API": 4,
+        "PDF_LAYOUT": 10,
+        "JS_HTML_METADATA": 10
+      },
+      "author_sources": {
+        "JS_JSON_API": 16,
+        "JS_HTML_METADATA": 33
+      }
+    }
+  ]
+}

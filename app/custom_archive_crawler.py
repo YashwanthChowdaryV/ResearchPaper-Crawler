@@ -42,6 +42,7 @@ from app.firebase_store import store
 from app.metadata_extractor import extract_pdf_metadata
 from app.ojs import _retry_after_seconds, classify_failure, detect_anti_bot_challenge
 from app.pdf_affiliation_extractor import extract_pdf_affiliations
+from app.pdf_guard import PdfTooLargeError, run_pdf_task_async, stream_download_pdf_bytes
 from app.publisher_parser import parse_publisher_article
 
 DEFAULT_HEADERS = {
@@ -52,6 +53,42 @@ DEFAULT_HEADERS = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
+
+
+def _select_direct_pdf_candidates(
+    entries: list[dict[str, Any]],
+    kw_low: str,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """Pre-filter direct-PDF listing entries using grounded row/title/caption text.
+
+    Returns ``(ordered_candidates, unmatched_rich_count, rich_listing_no_match)``.
+    When most entries carry rich title/row hints (>=20 chars) and zero match ``kw_low``,
+    we avoid blindly downloading unrelated PDFs while reporting a keyword mismatch.
+    """
+    if not kw_low or not entries:
+        return entries, 0, False
+
+    matched: list[dict[str, Any]] = []
+    empty_hint: list[dict[str, Any]] = []
+    unmatched_rich: list[dict[str, Any]] = []
+    for entry in entries:
+        hint = (entry.get("title_hint") or "").strip()
+        ctx = (entry.get("row_context") or "").strip()
+        hay = f"{hint} {ctx} {entry.get('pdf_url') or ''}".casefold()
+        if kw_low in hay:
+            matched.append(entry)
+        elif len(ctx or hint) >= 20:
+            unmatched_rich.append(entry)
+        else:
+            empty_hint.append(entry)
+
+    if matched:
+        return matched, len(unmatched_rich), False
+
+    rich_ratio = len(unmatched_rich) / max(1, len(entries))
+    if rich_ratio >= 0.70:
+        return [], len(unmatched_rich), True
+    return empty_hint + unmatched_rich, len(unmatched_rich), False
 
 
 def _utcnow() -> str:
@@ -338,13 +375,24 @@ class CustomArchiveCrawler:
         for attempt in range(3):
             try:
                 await asyncio.sleep(self.delay)
-                resp = await self.client.get(url)
+                if attempt == 0:
+                    resp = await self.client.get(url)
+                else:
+                    # Retry with honest crawler User-Agent + Connection: close when a
+                    # server drops persistent keep-alive connections or rejects the default
+                    # header set (e.g. SITE_048 cliospsyche.org). Never bypasses anti-bot gates.
+                    async with httpx.AsyncClient(
+                        headers={"User-Agent": settings.user_agent, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Connection": "close"},
+                        timeout=self.timeout,
+                        follow_redirects=True,
+                    ) as fallback_client:
+                        resp = await fallback_client.get(url)
                 if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                     wait_s = _retry_after_seconds(resp, float(2 ** attempt)) if resp.status_code in (429, 503) else float(2 ** attempt)
                     await asyncio.sleep(wait_s)
                     continue
                 return resp
-            except (httpx.TransportError, httpx.TimeoutException):
+            except (httpx.RemoteProtocolError, httpx.TransportError, httpx.TimeoutException):
                 if attempt == 2:
                     raise
                 await asyncio.sleep(2 ** attempt)
@@ -374,16 +422,23 @@ class CustomArchiveCrawler:
             return None
 
     async def _download_pdf(self, pdf_url: str, output_dir: Path) -> dict[str, Any] | None:
-        resp = await self._get(pdf_url)
-        content = resp.content or b""
-        if resp.status_code != 200 or b"%PDF-" not in content[:1024]:
+        assert self.client is not None
+        content, status_code, final_url, _headers = await stream_download_pdf_bytes(
+            self.client,
+            pdf_url,
+            max_bytes=int(settings.max_pdf_bytes),
+            timeout=self.timeout,
+            retries=0,
+            follow_redirects=True,
+        )
+        if status_code != 200 or b"%PDF-" not in content[:1024]:
             return None
         digest = hashlib.sha256(content).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
         path = output_dir / f"{digest}.pdf"
         if not path.exists():
             path.write_bytes(content)
-        return {"path": path, "sha256": digest, "final_url": str(resp.url), "size_bytes": len(content)}
+        return {"path": path, "sha256": digest, "final_url": final_url, "size_bytes": len(content)}
 
     async def crawl(
         self,
@@ -401,7 +456,10 @@ class CustomArchiveCrawler:
             "pdf_candidates_found": 0,
             "pdf_downloaded": 0,
             "invalid_or_failed_pdfs": 0,
+            "pdf_timeouts": 0,
+            "pdf_too_large": 0,
             "keyword_matches": 0,
+            "pdfs_checked_no_keyword_match": 0,
             "valid_titles": 0,
             "valid_authors": 0,
             "emails_found": 0,
@@ -415,7 +473,7 @@ class CustomArchiveCrawler:
             home_resp = await self._get(start_url)
             diagnostics["pages_fetched"] += 1
         except Exception as exc:
-            fcat = classify_failure(error=exc)
+            fcat = "TRANSIENT_DISCONNECT" if isinstance(exc, httpx.RemoteProtocolError) else classify_failure(error=exc)
             diagnostics["failure_category"] = fcat
             diagnostics["errors"].append({"url": start_url, "error": str(exc)[:250], "failure_category": fcat})
             return self._empty_result(start_url, diagnostics)
@@ -427,16 +485,34 @@ class CustomArchiveCrawler:
         adapter = get_custom_adapter(identification)
 
         challenge = detect_anti_bot_challenge(home_html)
+        redirect_location = (home_resp.headers.get("location") or "").strip()
         is_sucuri_307 = home_resp.status_code == 307 and "sucuri" in (home_resp.headers.get("server") or "").lower()
-        if challenge or is_sucuri_307 or home_resp.status_code in (401, 403, 503):
-            fcat = "HTTP_307_REDIRECT_GATE" if is_sucuri_307 else ("ANTI_BOT_CHALLENGE" if challenge else classify_failure(status_code=home_resp.status_code))
+        is_gate_redirect = (
+            home_resp.status_code in (301, 302, 303, 307, 308)
+            and any(
+                tok in redirect_location.lower()
+                for tok in ("challenge", "captcha", "sucuri", "cloudflare", "cdn-cgi", "verify", "blocked", "access-denied")
+            )
+        )
+        if challenge or is_sucuri_307 or is_gate_redirect or home_resp.status_code in (401, 403, 503):
+            fcat = (
+                "HTTP_307_REDIRECT_GATE"
+                if (is_sucuri_307 or (home_resp.status_code == 307 and is_gate_redirect))
+                else ("HTTP_REDIRECT_GATE" if is_gate_redirect else ("ANTI_BOT_CHALLENGE" if challenge else classify_failure(status_code=home_resp.status_code)))
+            )
             diagnostics["failure_category"] = fcat
-            diagnostics["errors"].append({
+            diagnostics["http_status"] = home_resp.status_code
+            if redirect_location:
+                diagnostics["redirect_location"] = redirect_location
+            err_entry: dict[str, Any] = {
                 "url": home_url,
                 "status_code": home_resp.status_code,
                 "challenge": challenge,
                 "failure_category": fcat,
-            })
+            }
+            if redirect_location:
+                err_entry["redirect_location"] = redirect_location
+            diagnostics["errors"].append(err_entry)
             return self._empty_result(start_url, diagnostics, identification, adapter.name)
 
         if adapter.requires_js_rendering:
@@ -448,17 +524,33 @@ class CustomArchiveCrawler:
         output_dir = Path(settings.local_data_dir) / "pdfs"
         results: list[dict[str, Any]] = []
         kw_low = (keyword or "").strip().casefold()
+        max_pdf_limit = max(0, int(max_pdfs))
+        seen_pdf_urls: set[str] = set()
+        diagnostics.setdefault("pdfs_checked_no_keyword_match", 0)
 
         # ---------------------------------------------------------
         # Mode A: Direct-PDF archives (dLibra/PAN, TQMP, Joomla/OJAFR)
         # ---------------------------------------------------------
         if adapter.direct_pdf_mode:
-            pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
-            diagnostics["pdf_candidates_found"] = len(pdf_entries)
+            all_pdf_entries = adapter.discover_direct_pdfs(home_soup, home_url)
+            diagnostics["pdf_candidates_found"] = len(all_pdf_entries)
+            pdf_entries, unmatched_rich_cnt, rich_no_match = _select_direct_pdf_candidates(all_pdf_entries, kw_low)
+            if rich_no_match:
+                diagnostics["pdfs_checked_no_keyword_match"] += unmatched_rich_cnt
+                diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_KEYWORD_MATCH_IN_LISTING"
+            max_pdf_attempts = max(max_pdf_limit * 2, max_pdf_limit)
+            attempts = 0
             for entry in pdf_entries:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and (diagnostics["pdf_downloaded"] >= max_pdf_limit or attempts >= max_pdf_attempts):
                     break
                 pdf_url = entry["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
+                attempts += 1
                 title_hint = entry.get("title_hint") or None
                 pdf_info = None
                 pdf_meta: dict[str, Any] = {}
@@ -467,12 +559,34 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_info["final_url"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({
+                            "phase": "pdf_processing",
+                            "url": pdf_url,
+                            "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s",
+                            "failure_category": "TIMEOUT",
+                        })
+                        continue
+                    except ValueError as exc:
+                        if "PDF_TOO_LARGE" in str(exc):
+                            diagnostics["pdf_too_large"] += 1
+                        else:
+                            diagnostics["invalid_or_failed_pdfs"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
+                        continue
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
+                        continue
 
                 pdf_title = (pdf_meta.get("title") or "").strip() or None
                 # Avoid clearly truncated PDF titles when the archive row carries a much fuller title.
@@ -533,12 +647,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=title,
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=title,
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]
@@ -578,9 +698,22 @@ class CustomArchiveCrawler:
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
                     "email_classifications": email_classifications,
+                    "pdf_downloaded": bool(pdf_info),
                 }
-                if kw_low and kw_low not in (title or "").casefold():
-                    continue
+                if kw_low:
+                    page_blob = " ".join(
+                        (t.get("text", "") if isinstance(t, dict) else str(t))
+                        for t in (pdf_meta.get("page_texts") or [])[:3]
+                    )
+                    hay = " ".join([
+                        title or "",
+                        title_hint or "",
+                        pdf_meta.get("abstract") or "",
+                        page_blob[:20000],
+                    ]).casefold()
+                    if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 if kw_low:
                     diagnostics["keyword_matches"] += 1
                 if parsed["title"]:
@@ -680,7 +813,9 @@ class CustomArchiveCrawler:
                 diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_ARTICLES_FOUND"
 
             for art_url in article_urls:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                     break
                 try:
                     art_resp = await self._get(art_url)
@@ -708,32 +843,75 @@ class CustomArchiveCrawler:
                         except Exception:
                             xml_text = None
 
-                    pdf_info = None
-                    pdf_cands = adapter.discover_pdfs(art_soup, art_final_url)
-                    diagnostics["pdf_candidates_found"] += len(pdf_cands)
-                    if download_pdfs and pdf_cands:
-                        try:
-                            pdf_info = await self._download_pdf(pdf_cands[0], output_dir)
-                            if pdf_info:
-                                diagnostics["pdf_downloaded"] += 1
-                            else:
-                                diagnostics["invalid_or_failed_pdfs"] += 1
-                        except Exception as exc:
-                            diagnostics["invalid_or_failed_pdfs"] += 1
-                            diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_cands[0], "error": str(exc)[:200]})
-
-                    parsed = parse_publisher_article(
+                    # Pre-filter using HTML/JATS metadata BEFORE downloading PDF.
+                    html_preview = parse_publisher_article(
                         article_url=canonicalize_url(art_final_url),
                         html_text=art_html,
                         jats_xml_text=xml_text,
-                        pdf_path=pdf_info["path"] if pdf_info else None,
-                        pdf_url=(pdf_info["final_url"] if pdf_info else (pdf_cands[0] if pdf_cands else None)),
+                        pdf_path=None,
+                        pdf_url=None,
                         dom_selectors=adapter.dom_selectors,
                         adapter_name=adapter.name,
                         platform_name=identification["technology"],
                     )
+                    if kw_low and html_preview.get("title"):
+                        preview_hay = " ".join([
+                            html_preview.get("title") or "",
+                            html_preview.get("abstract") or "",
+                            " ".join(html_preview.get("keywords") or []),
+                        ]).casefold()
+                        has_rich_preview = bool(html_preview.get("abstract") or html_preview.get("keywords") or len(preview_hay) >= 120)
+                        if has_rich_preview and kw_low not in preview_hay:
+                            diagnostics["pdfs_checked_no_keyword_match"] += 1
+                            continue
+                        if not has_rich_preview:
+                            # Check substantial visible article HTML body before downloading PDF (e.g. SSMJ).
+                            body_node = art_soup.select_one("main, article, #content, .content, .entry-content") or art_soup.body
+                            body_txt = re.sub(r"\s+", " ", body_node.get_text(" ", strip=True)).strip() if body_node else ""
+                            if len(body_txt) >= 400 and kw_low not in f"{preview_hay} {body_txt}".casefold():
+                                diagnostics["pdfs_checked_no_keyword_match"] += 1
+                                continue
+
+                    pdf_info = None
+                    pdf_cands = adapter.discover_pdfs(art_soup, art_final_url)
+                    diagnostics["pdf_candidates_found"] += len(pdf_cands)
+                    if download_pdfs and pdf_cands and diagnostics["pdf_downloaded"] < max_pdf_limit:
+                        cand_pdf = canonicalize_url(pdf_cands[0])
+                        if cand_pdf not in seen_pdf_urls:
+                            seen_pdf_urls.add(cand_pdf)
+                            try:
+                                pdf_info = await self._download_pdf(pdf_cands[0], output_dir)
+                                if pdf_info:
+                                    diagnostics["pdf_downloaded"] += 1
+                                else:
+                                    diagnostics["invalid_or_failed_pdfs"] += 1
+                            except Exception as exc:
+                                diagnostics["invalid_or_failed_pdfs"] += 1
+                                diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_cands[0], "error": str(exc)[:200]})
+
+                    if pdf_info is not None:
+                        try:
+                            parsed = await run_pdf_task_async(
+                                parse_publisher_article,
+                                article_url=canonicalize_url(art_final_url),
+                                html_text=art_html,
+                                jats_xml_text=xml_text,
+                                pdf_path=pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                dom_selectors=adapter.dom_selectors,
+                                adapter_name=adapter.name,
+                                platform_name=identification["technology"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
+                        except TimeoutError:
+                            diagnostics["pdf_timeouts"] += 1
+                            diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_info["final_url"], "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                            parsed = html_preview
+                    else:
+                        parsed = html_preview
                     parsed["platform"] = "custom_archive"
                     parsed["archive_pattern"] = identification["archive_pattern"]
+                    parsed["pdf_downloaded"] = bool(pdf_info)
 
                     # Apply conservative author guards (editorial phrases + glued conjunctions).
                     if parsed.get("authors"):
@@ -741,11 +919,17 @@ class CustomArchiveCrawler:
 
                     # Enrich PDF affiliations when HTML/JATS did not provide any.
                     if pdf_info and not parsed.get("affiliations"):
-                        aff_info = extract_pdf_affiliations(
-                            pdf_info["path"],
-                            authors=[a.get("name", "") for a in (parsed.get("authors") or [])],
-                            title=parsed.get("title"),
-                        )
+                        try:
+                            aff_info = await run_pdf_task_async(
+                                extract_pdf_affiliations,
+                                pdf_info["path"],
+                                authors=[a.get("name", "") for a in (parsed.get("authors") or [])],
+                                title=parsed.get("title"),
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
+                        except TimeoutError:
+                            diagnostics["pdf_timeouts"] += 1
+                            aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                         if aff_info["affiliations"]:
                             parsed["affiliations"] = aff_info["affiliations"]
                             parsed["affiliation_source"] = aff_info["affiliation_source"]
@@ -763,6 +947,7 @@ class CustomArchiveCrawler:
                             " ".join(parsed.get("keywords") or []),
                         ]).casefold()
                         if kw_low not in hay:
+                            diagnostics["pdfs_checked_no_keyword_match"] += 1
                             continue
                         diagnostics["keyword_matches"] += 1
 
@@ -781,9 +966,25 @@ class CustomArchiveCrawler:
 
             # Process structured inline <article> cards linking directly to PDFs (e.g., AUCPP).
             for card in inline_cards:
-                if len(results) >= max(0, int(max_pdfs)):
+                if len(results) >= max_pdf_limit:
                     break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
+                    break
+                # Pre-filter inline card metadata BEFORE downloading PDF.
+                if kw_low:
+                    card_hay = " ".join([
+                        card.get("title") or "",
+                        card.get("abstract") or "",
+                        " ".join(card.get("keywords") or []),
+                    ]).casefold()
+                    if card_hay.strip() and kw_low not in card_hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 pdf_url = card["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
                 diagnostics["pdf_candidates_found"] += 1
                 pdf_info = None
                 pdf_meta: dict[str, Any] = {}
@@ -792,9 +993,20 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_url, "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                    except PdfTooLargeError as exc:
+                        diagnostics["pdf_too_large"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200], "failure_category": "PDF_TOO_LARGE"})
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
@@ -831,12 +1043,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=card.get("title"),
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=card.get("title"),
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]
@@ -867,6 +1085,7 @@ class CustomArchiveCrawler:
                     "email_source": "PDF_CONTEXT" if (emails or editorial_emails) else None,
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
+                    "pdf_downloaded": bool(pdf_info),
                 }
                 if kw_low:
                     hay = " ".join([
@@ -875,6 +1094,7 @@ class CustomArchiveCrawler:
                         " ".join(parsed.get("keywords") or []),
                     ]).casefold()
                     if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
                         continue
                     diagnostics["keyword_matches"] += 1
                 if parsed.get("title"):
@@ -887,11 +1107,21 @@ class CustomArchiveCrawler:
                 if persist_to_firestore and pdf_info:
                     self._persist_record(start_url, pdf_info, parsed, keyword, diagnostics)
 
-            # Direct-PDF fallback for issue pages with zero HTML article links (e.g., MPPT).
-            for entry in dedup_fb_pdfs:
-                if len(results) >= max(0, int(max_pdfs)):
+            # Direct-PDF fallback for issue pages with zero HTML article links (e.g., MPPT, Hippocampus).
+            fb_entries, fb_unmatched, fb_rich_no_match = _select_direct_pdf_candidates(dedup_fb_pdfs, kw_low)
+            if fb_rich_no_match:
+                diagnostics["pdfs_checked_no_keyword_match"] += fb_unmatched
+                diagnostics["failure_category"] = diagnostics["failure_category"] or "NO_KEYWORD_MATCH_IN_LISTING"
+            for entry in fb_entries:
+                if len(results) >= max_pdf_limit:
+                    break
+                if download_pdfs and diagnostics["pdf_downloaded"] >= max_pdf_limit:
                     break
                 pdf_url = entry["pdf_url"]
+                canon_pdf = canonicalize_url(pdf_url)
+                if canon_pdf in seen_pdf_urls:
+                    continue
+                seen_pdf_urls.add(canon_pdf)
                 title_hint = entry.get("title_hint") or None
                 diagnostics["pdf_candidates_found"] += 1
                 pdf_info = None
@@ -901,9 +1131,20 @@ class CustomArchiveCrawler:
                         pdf_info = await self._download_pdf(pdf_url, output_dir)
                         if pdf_info:
                             diagnostics["pdf_downloaded"] += 1
-                            pdf_meta = extract_pdf_metadata(pdf_info["path"], pdf_url=pdf_info["final_url"])
+                            pdf_meta = await run_pdf_task_async(
+                                extract_pdf_metadata,
+                                pdf_info["path"],
+                                pdf_url=pdf_info["final_url"],
+                                timeout=float(settings.pdf_processing_timeout_seconds),
+                            )
                         else:
                             diagnostics["invalid_or_failed_pdfs"] += 1
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_processing", "url": pdf_url, "error": f"PDF_PROCESSING_TIMEOUT after {settings.pdf_processing_timeout_seconds:.1f}s", "failure_category": "TIMEOUT"})
+                    except PdfTooLargeError as exc:
+                        diagnostics["pdf_too_large"] += 1
+                        diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200], "failure_category": "PDF_TOO_LARGE"})
                     except Exception as exc:
                         diagnostics["invalid_or_failed_pdfs"] += 1
                         diagnostics["errors"].append({"phase": "pdf_download", "url": pdf_url, "error": str(exc)[:200]})
@@ -936,12 +1177,18 @@ class CustomArchiveCrawler:
                 affiliations = list(pdf_meta.get("affiliations") or [])
                 affiliation_source = None
                 if pdf_info:
-                    aff_info = extract_pdf_affiliations(
-                        pdf_info["path"],
-                        authors=[a.get("name", "") for a in authors],
-                        page_texts=pdf_meta.get("page_texts"),
-                        title=title,
-                    )
+                    try:
+                        aff_info = await run_pdf_task_async(
+                            extract_pdf_affiliations,
+                            pdf_info["path"],
+                            authors=[a.get("name", "") for a in authors],
+                            page_texts=pdf_meta.get("page_texts"),
+                            title=title,
+                            timeout=float(settings.pdf_processing_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        diagnostics["pdf_timeouts"] += 1
+                        aff_info = {"affiliations": [], "affiliation_source": None, "author_affiliations": {}}
                     if aff_info["affiliations"]:
                         affiliations = aff_info["affiliations"]
                         affiliation_source = aff_info["affiliation_source"]
@@ -970,9 +1217,22 @@ class CustomArchiveCrawler:
                     "email_source": "PDF_CONTEXT" if (emails or editorial_emails) else None,
                     "unassigned_emails": unassigned_emails,
                     "editorial_emails": editorial_emails,
+                    "pdf_downloaded": bool(pdf_info),
                 }
-                if kw_low and kw_low not in (title or "").casefold():
-                    continue
+                if kw_low:
+                    page_blob = " ".join(
+                        (t.get("text", "") if isinstance(t, dict) else str(t))
+                        for t in (pdf_meta.get("page_texts") or [])[:3]
+                    )
+                    hay = " ".join([
+                        title or "",
+                        title_hint or "",
+                        pdf_meta.get("abstract") or "",
+                        page_blob[:20000],
+                    ]).casefold()
+                    if kw_low not in hay:
+                        diagnostics["pdfs_checked_no_keyword_match"] += 1
+                        continue
                 if kw_low:
                     diagnostics["keyword_matches"] += 1
                 if parsed["title"]:

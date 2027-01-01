@@ -88,9 +88,19 @@ class ApiIndexCrawler:
                 )
 
         deduped, dedup_stats = deduplicate_api_records(raw_records)
+        written_paths = {
+            str(r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))
+            for r in raw_records
+            if (r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))
+            and Path(str(r.get("local_pdf_path") or (r.get("pdf_info") or {}).get("local_path"))).is_file()
+        }
         diagnostics: dict[str, Any] = {
             "valid_titles": sum(1 for r in deduped if r.get("title")),
-            "valid_authors": sum(1 for r in deduped if r.get("authors")),
+            "valid_authors": sum(len(r.get("authors") or []) for r in deduped),
+            "articles_with_authors": sum(1 for r in deduped if r.get("authors")),
+            "pdf_downloaded": len(written_paths),
+            "pdf_files_written": len(written_paths),
+            "pdf_timeouts": sum(1 for r in raw_records if r.get("pdf_processing_timed_out") or r.get("ocr_timed_out")),
             "emails_found": sum(len(r.get("emails") or []) for r in deduped),
             "emails_matched": sum(
                 1 for r in deduped for a in (r.get("authors") or []) if isinstance(a, dict) and a.get("email")
@@ -141,13 +151,25 @@ class ApiIndexCrawler:
                 return
             seen_article_ids.add(article_id)
             journal_id = _stable_id(rec.get("source_name") or "api_literature_index")
-            pdf_id = _stable_id(rec.get("pdf_url") or article_id)
+            pdf_info = rec.get("pdf_info") or {}
+            local_pdf = rec.get("local_pdf_path") or pdf_info.get("local_path")
+            pdf_path_obj = Path(local_pdf) if local_pdf else None
+            sha256_val = pdf_info.get("sha256")
+            size_bytes = pdf_info.get("size_bytes")
+            if pdf_path_obj is not None and pdf_path_obj.is_file():
+                if size_bytes is None:
+                    size_bytes = pdf_path_obj.stat().st_size
+                if not sha256_val:
+                    sha256_val = hashlib.sha256(pdf_path_obj.read_bytes()).hexdigest()
+            pdf_id = sha256_val or _stable_id(rec.get("pdf_url") or article_id)
             store.save_pdf_and_records(
-                None,
+                pdf_path_obj,
                 {
                     "pdf_id": pdf_id,
                     "article_id": article_id,
                     "source_pdf_url": rec.get("pdf_url"),
+                    "sha256": sha256_val,
+                    "size_bytes": size_bytes,
                     "platform": "api_literature_index",
                     "downloaded_at": _utcnow(),
                 },

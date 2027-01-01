@@ -708,12 +708,33 @@ def enrich_record_with_pdf_metadata(record: dict[str, Any], pdf_info: dict[str, 
     pm = pdf_info.get("pdf_metadata") or {}
     if not pm:
         return record
+    pm_sources = pm.get("metadata_sources") or {}
+    pdf_title_src = pm_sources.get("title") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    pdf_author_src = pm_sources.get("authors") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    pdf_title_conf = 0.72 if pdf_title_src == "PDF_OCR" else 0.82
+    pdf_author_conf = 0.65 if pdf_author_src == "PDF_OCR" else 0.85
+
+    api_title = (record.get("title") or "").strip()
+    pdf_title = (pm.get("title") or "").strip()
+    title_match: bool | None = None
+    if api_title and pdf_title:
+        ta = set(re.findall(r"[a-z0-9]{3,}", api_title.lower()))
+        tp = set(re.findall(r"[a-z0-9]{3,}", pdf_title.lower()))
+        title_match = bool(ta and tp and (len(ta & tp) / max(1, min(len(ta), len(tp)))) >= 0.6)
+    record["pdf_verification"] = {
+        "pdf_type": pm.get("pdf_type") or "UNKNOWN",
+        "ocr_pages": list(pm.get("ocr_pages") or []),
+        "pdf_title_source": pdf_title_src if pdf_title else None,
+        "pdf_author_source": pdf_author_src if pm.get("authors") else None,
+        "pdf_title_matches_api": title_match,
+    }
+
     if not record.get("title") and pm.get("title"):
-        set_field(record, "title", pm["title"], "PDF_LAYOUT", 0.82)
+        set_field(record, "title", pm["title"], pdf_title_src, pdf_title_conf)
     if not record.get("doi") and pm.get("doi"):
-        set_field(record, "doi", normalize_doi(pm["doi"]), "PDF_LAYOUT", 0.92)
+        set_field(record, "doi", normalize_doi(pm["doi"]), pdf_title_src if pdf_title_src == "PDF_OCR" else "PDF_LAYOUT", 0.92)
     if not record.get("authors") and pm.get("authors"):
-        set_field(record, "authors", _format_authors_list(pm["authors"], "PDF_LAYOUT"), "PDF_LAYOUT", 0.85)
+        set_field(record, "authors", _format_authors_list(pm["authors"], pdf_author_src), pdf_author_src, pdf_author_conf)
     if pm.get("emails"):
         built = build_author_email_records(
             author_values=[a["name"] for a in (record.get("authors") or [])],
@@ -721,7 +742,7 @@ def enrich_record_with_pdf_metadata(record: dict[str, Any], pdf_info: dict[str, 
             email_evidence=pm.get("email_evidence") or [],
             corresponding_author=pm.get("corresponding_author") or record.get("corresponding_author"),
             corresponding_email=pm.get("corresponding_email") or record.get("corresponding_email"),
-            source="PDF_CONTEXT",
+            source="PDF_OCR" if pm.get("ocr_pages") else "PDF_CONTEXT",
         )
         # Merge matched non-editorial emails back onto existing ordered authors without losing affiliations.
         editorial_set = {e.lower() for e in (built.get("editorial_emails") or [])}

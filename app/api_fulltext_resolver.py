@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import time
 from typing import Any
 
 import fitz
@@ -25,8 +26,10 @@ from app.author_email_extractor import (
     is_suspicious_email,
     is_valid_email_syntax,
 )
+from app.config import settings
 from app.metadata_extractor import extract_pdf_metadata
 from app.ocr_extractor import is_text_usable, ocr_page
+from app.pdf_guard import run_pdf_task_async, run_pdf_task_sync
 from app.publisher_metadata import extract_publisher_html_metadata, parse_jats_xml
 from app.repository_pdf_handler import RepositoryPdfHandler
 
@@ -139,15 +142,33 @@ def enrich_from_local_pdf(
     enable_ocr: bool = True,
     max_ocr_pages: int = 2,
 ) -> dict[str, Any]:
-    """Extract PDF metadata + selective RapidOCR fallback ONLY on scanned first pages."""
+    """Extract PDF metadata preserving real PDF_OCR provenance without double-running OCR."""
     p = Path(pdf_path)
-    pm = extract_pdf_metadata(p, pdf_url=pdf_url)
+    pm = run_pdf_task_sync(
+        extract_pdf_metadata,
+        p,
+        pdf_url=pdf_url,
+        timeout=float(settings.pdf_processing_timeout_seconds),
+    )
+    pm_sources = pm.get("metadata_sources") or {}
+    pdf_title_src = pm_sources.get("title") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    pdf_author_src = pm_sources.get("authors") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    ocr_pages_done = list(pm.get("ocr_pages") or [])
+
+    api_title = (record.get("title") or "").strip()
+    pdf_title = (pm.get("title") or "").strip()
+    title_match: bool | None = None
+    if api_title and pdf_title:
+        ta = set(re.findall(r"[a-z0-9]{3,}", api_title.lower()))
+        tp = set(re.findall(r"[a-z0-9]{3,}", pdf_title.lower()))
+        title_match = bool(ta and tp and (len(ta & tp) / max(1, min(len(ta), len(tp)))) >= 0.6)
+
     if not record.get("title") and pm.get("title"):
         record["title"] = pm["title"]
-        record["title_source"] = "PDF_LAYOUT"
+        record["title_source"] = pdf_title_src
     if not record.get("authors") and pm.get("authors"):
-        record["authors"] = normalize_authors(pm["authors"], "PDF_LAYOUT")
-        record["author_source"] = "PDF_LAYOUT"
+        record["authors"] = normalize_authors(pm["authors"], pdf_author_src)
+        record["author_source"] = pdf_author_src
     if not record.get("doi") and pm.get("doi"):
         record["doi"] = pm["doi"]
     if pm.get("emails"):
@@ -157,21 +178,51 @@ def enrich_from_local_pdf(
             email_evidence=pm.get("email_evidence") or [],
             corresponding_author=pm.get("corresponding_author"),
             corresponding_email=pm.get("corresponding_email"),
-            source="PDF_CONTEXT",
+            source="PDF_OCR" if ocr_pages_done else "PDF_CONTEXT",
         )
 
-    # Selective OCR ONLY if native text on first pages is missing/unusable AND emails/title/authors still incomplete.
-    ocr_pages_done: list[int] = []
-    if enable_ocr and (not record.get("title") or not record.get("authors") or not record.get("emails")):
+    # Selective OCR ONLY if extract_pdf_metadata did NOT already OCR AND data is still incomplete.
+    # Always enforces per-page and per-PDF OCR deadlines (never unbounded).
+    ocr_timed_out = bool(pm.get("ocr_timed_out"))
+    if (
+        enable_ocr
+        and not ocr_pages_done
+        and not ocr_timed_out
+        and (not record.get("title") or not record.get("authors") or not record.get("emails"))
+    ):
+        page_budget = float(settings.ocr_page_timeout_seconds)
+        pdf_budget = float(settings.ocr_pdf_timeout_seconds)
+        ocr_start = time.monotonic()
         try:
             with fitz.open(p) as doc:
                 ocr_texts: list[str] = []
                 for idx in range(min(len(doc), max(1, max_ocr_pages))):
+                    remaining_pdf = pdf_budget - (time.monotonic() - ocr_start)
+                    if remaining_pdf <= 0.1:
+                        ocr_timed_out = True
+                        record.setdefault("metadata_provenance", {})["ocr_warning"] = (
+                            f"OCR_TIMEOUT: PDF OCR budget ({pdf_budget:.1f}s) exhausted before page {idx + 1}"
+                        )
+                        break
                     page = doc[idx]
                     native = page.get_text("text", sort=True) or ""
                     if is_text_usable(native):
                         continue
-                    txt = ocr_page(page, dpi=190)
+                    effective_timeout = min(page_budget, remaining_pdf)
+                    try:
+                        txt = ocr_page(
+                            page,
+                            dpi=int(getattr(settings, "ocr_dpi", 240)),
+                            timeout_seconds=effective_timeout,
+                            max_dimension=int(getattr(settings, "ocr_max_raster_dimension", 2400)),
+                            max_pixels=int(getattr(settings, "ocr_max_pixels", 4_500_000)),
+                        )
+                    except TimeoutError as tex:
+                        ocr_timed_out = True
+                        record.setdefault("metadata_provenance", {})["ocr_warning"] = (
+                            f"OCR_TIMEOUT on page {idx + 1}: {str(tex)[:140]}"
+                        )
+                        break
                     if txt and txt.strip():
                         ocr_pages_done.append(idx + 1)
                         ocr_texts.append(txt)
@@ -187,18 +238,37 @@ def enrich_from_local_pdf(
                             record,
                             email_values=[e["email"] for e in clean_ev],
                             email_evidence=clean_ev,
-                            source="RAPIDOCR",
+                            source="PDF_OCR",
                         )
-                    record["ocr_pages"] = ocr_pages_done
-                    record.setdefault("metadata_provenance", {})["ocr_pages"] = ocr_pages_done
         except Exception as exc:
             record.setdefault("metadata_provenance", {})["ocr_warning"] = f"{type(exc).__name__}: {str(exc)[:140]}"
+
+    if p.is_file():
+        record["pdf_downloaded"] = True
+        record["local_pdf_path"] = str(p)
+        record.setdefault("pdf_info", {})["local_path"] = str(p)
+        record["pdf_info"].setdefault("final_url", pdf_url or record.get("pdf_url"))
+        record["pdf_info"].setdefault("size_bytes", p.stat().st_size)
+
+    if ocr_pages_done:
+        record["ocr_pages"] = ocr_pages_done
+        record.setdefault("metadata_provenance", {})["ocr_pages"] = ocr_pages_done
+    if ocr_timed_out:
+        record["ocr_timed_out"] = True
+
+    record["pdf_verification"] = {
+        "pdf_type": pm.get("pdf_type") or "UNKNOWN",
+        "ocr_pages": ocr_pages_done,
+        "pdf_title_source": pdf_title_src if pdf_title else None,
+        "pdf_author_source": pdf_author_src if pm.get("authors") else None,
+        "pdf_title_matches_api": title_match,
+    }
 
     if record.get("extraction_status") != "FULL_JATS_XML":
         record["extraction_status"] = "FULL_PDF_OCR" if ocr_pages_done else "FULL_PDF"
     elif ocr_pages_done:
         record["extraction_status"] = "FULL_JATS_AND_OCR"
-    return {"ocr_pages": ocr_pages_done, "pdf_emails_found": len(pm.get("emails") or [])}
+    return {"ocr_pages": ocr_pages_done, "pdf_emails_found": len(pm.get("emails") or []), "pdf_type": pm.get("pdf_type")}
 
 
 class ApiFullTextResolver:
@@ -252,4 +322,29 @@ class ApiFullTextResolver:
         if download_pdfs and need_pdf and record.get("pdf_url"):
             info = await self.pdf_handler.download_and_validate(client, record["pdf_url"], extract_text_meta=False)
             if info.get("pdf_signature_valid") and info.get("local_path"):
-                enrich_from_local_pdf(record, info["local_path"], pdf_url=record["pdf_url"], enable_ocr=enable_ocr)
+                local_path = str(info["local_path"])
+                record["pdf_downloaded"] = True
+                record["local_pdf_path"] = local_path
+                record["pdf_info"] = {
+                    "local_path": local_path,
+                    "final_url": info.get("final_url") or record["pdf_url"],
+                    "sha256": info.get("sha256"),
+                    "size_bytes": info.get("size_bytes") or info.get("file_size") or 0,
+                    "duplicate_skipped": bool(info.get("duplicate_skipped")),
+                }
+                try:
+                    await run_pdf_task_async(
+                        enrich_from_local_pdf,
+                        record,
+                        local_path,
+                        pdf_url=record["pdf_url"],
+                        enable_ocr=enable_ocr,
+                        timeout=float(settings.pdf_processing_timeout_seconds),
+                    )
+                except TimeoutError as exc:
+                    record["pdf_processing_timed_out"] = True
+                    record.setdefault("metadata_provenance", {})["pdf_timeout"] = (
+                        f"PDF_PROCESSING_TIMEOUT: {str(exc)[:160]}"
+                    )
+            elif info.get("failure_reason"):
+                record.setdefault("metadata_provenance", {})["pdf_download_failure"] = info["failure_reason"]

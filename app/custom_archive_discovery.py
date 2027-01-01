@@ -36,19 +36,20 @@ NON_ARTICLE_PATH_RE = re.compile(
 DIRECT_PDF_SKIP_RE = re.compile(
     r"(?i)(?:gdpr|privacy|guideline|instruction|brochure|flyer|poster|cover|toc|contents|"
     r"template|copyright|ethics|author-?form|policy|editorial-?board|masthead|"
-    r"adatkezelesi|szerkesztoilevel|editor[-_]?s?[-_]?letter)"
+    r"adatkezelesi|szerkesztoilevel|editor[-_]?s?[-_]?letter|appendix)"
 )
 
 ARCHIVE_LINK_RE = re.compile(
     r"(?i)(?:/(?:archive|archives|archivo|archivos|arhiva|issues?|volumes?|past-issue|"
     r"all-issues|current-issue|back-issues|journals/[^/]+-(?:vol|\d+)|numer-|numero/|"
     r"tekuci-broj|folyoirat)|past-articles\.php\?issueid=\d+|/\d{4}/\d+/?$|/issues/[^/]+/\d+/\d+|"
-    r"/v\d+[ns]\d+/?$|/[a-z]{2}/(?:arhiva|archive)/\d+[-/]\d{4}/?$)"
+    r"/v\d+[ns]\d+/?$|/[a-z]{2}/(?:arhiva|archive)/\d+[-/]\d{4}/?$|/\d{4}-\d+(?:\.\d+)?\.html?$)"
 )
 
 FULL_ISSUE_PDF_RE = re.compile(
     r"(?i)(?:full[-_\s]*issue|complete[-_\s]*volume|volume_no_\d+_issue_\d+\.pdf$|"
-    r"insights-\d+-\d{4}\.pdf$|entire[-_\s]*issue|all[-_\s]*articles)"
+    r"insights-\d+-\d{4}\.pdf$|entire[-_\s]*issue|all[-_\s]*articles|"
+    r"download\s+der\s+gesamten\s+ausgabe|gesamte[n]?\s+ausgabe|komplette\s+ausgabe|ganzes\s+heft)"
 )
 
 DOI_TEXT_RE = re.compile(r"(10\.\d{4,9}/[^\s<>\"{}|\\^`\[\]]+)", re.I)
@@ -205,19 +206,67 @@ def discover_direct_pdf_entries(
         canon = canonicalize_url(full)
         if canon in seen:
             continue
+
+        # Infer article title hint & bounded row context from the smallest enclosing container.
+        link_txt = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
+        if is_full_issue_pdf(canon, link_txt):
+            continue
+
+        row_context = ""
+        best_container = None
+        node = a.parent
+        while node is not None and getattr(node, "name", None) not in ("body", "html", "[document]", None):
+            if node.name in ("li", "p", "td", "tr", "article", "div"):
+                txt = re.sub(r"\s+", " ", node.get_text(" ", strip=True)).strip()
+                pdf_link_count = len(node.select("a[href*='.pdf'], a[href*='handler=pdf']"))
+                if len(txt) >= min_title_len and len(txt) <= 800 and pdf_link_count <= 2:
+                    best_container = node
+                    row_context = txt
+                    break
+                if best_container is None and len(txt) >= min_title_len and len(txt) <= 400:
+                    best_container = node
+                    row_context = txt
+            node = node.parent
+
+        if is_full_issue_pdf(canon, row_context):
+            continue
+        # On journals where the PDF link sits in a short citation/access line below
+        # the title paragraph (e.g. "Neurol Rehabil 2026; 32(1): 5-15 OPEN ACCESS: [Volltext (pdf)]"),
+        # pull the immediately preceding title/author sibling when it has no PDF link of its own.
+        if (
+            best_container is not None
+            and best_container.name in ("p", "div")
+            and len(row_context) < 120
+            and re.search(r"(?i)(?:open\s+access|volltext|\[abstract\]|\b\d{4}\s*;)", row_context)
+        ):
+            prev_sib = best_container.find_previous_sibling(["p", "h1", "h2", "h3", "h4", "h5", "div"])
+            if prev_sib is not None and not prev_sib.select("a[href*='.pdf'], a[href*='handler=pdf']"):
+                prev_txt = re.sub(r"\s+", " ", prev_sib.get_text(" ", strip=True)).strip()
+                if 10 <= len(prev_txt) <= 300:
+                    row_context = f"{prev_txt} — {row_context}"
         seen.add(canon)
 
-        # Infer article title hint from anchor text or enclosing table row / card.
-        link_txt = re.sub(r"\s+", " ", a.get_text(" ", strip=True)).strip()
         title_hint = link_txt
-        if len(title_hint) < min_title_len or title_hint.lower() in {"pdf", "full text", "download", "view pdf", "download pdf"}:
-            row = a.find_parent(["tr", "li", "article", "div"])
-            if row is not None:
-                row_txt = re.sub(r"\s+", " ", row.get_text(" ", strip=True)).strip()
-                row_txt = re.sub(r"(?i)\b(?:download\s+)?pdf\b", "", row_txt).strip(" |-–—:")
-                if len(row_txt) >= min_title_len:
-                    title_hint = row_txt[:260]
-        entries.append({"pdf_url": canon, "title_hint": title_hint})
+        norm_anchor = re.sub(r"[\[\]()]", " ", link_txt.lower())
+        norm_anchor = re.sub(r"\s+", " ", norm_anchor).strip()
+        generic_anchor = (
+            len(title_hint) < min_title_len
+            or norm_anchor in {
+                "pdf", "full text", "full text pdf", "download", "view pdf",
+                "download pdf", "volltext", "volltext pdf", "fulltext",
+            }
+        )
+        if generic_anchor and row_context:
+            cleaned_hint = re.sub(
+                r"(?i)\b(?:full\s+information|full\s+text\s+pdf|download\s+pdf|volltext\s*\(\s*pdf\s*\)|pdf)\b",
+                "",
+                row_context,
+            )
+            cleaned_hint = cleaned_hint.replace("\xa0", " ").replace("&nbsp", " ")
+            cleaned_hint = re.sub(r"\s+", " ", cleaned_hint).strip(" |-–—:[]()")
+            if len(cleaned_hint) >= min_title_len:
+                title_hint = cleaned_hint[:260]
+        entries.append({"pdf_url": canon, "title_hint": title_hint, "row_context": row_context[:600]})
 
     return entries
 

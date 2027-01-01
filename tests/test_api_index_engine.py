@@ -197,8 +197,23 @@ def test_14_pdf_and_15_scanned_pdf_ocr_fallback():
         rec["authors"] = [{"name": "Jane Doe", "author_order": 1, "source": "EUROPE_PMC_REST", "affiliations": [], "email": None, "email_match_confidence": None, "email_match_source": None}]
 
         mock_ocr = MagicMock(return_value="Jane Doe\nCorrespondence: jane.doe@hospital.org\nStudy of brain tumor.")
-        with patch("app.api_fulltext_resolver.ocr_page", new=mock_ocr):
+        fake_pm = {
+            "title": None,
+            "authors": [],
+            "emails": [],
+            "doi": None,
+            "ocr_pages": [],
+            "ocr_timed_out": False,
+            "pdf_type": "IMAGE_BASED",
+            "metadata_sources": {},
+            "warnings": [],
+        }
+        with (
+            patch("app.api_fulltext_resolver.extract_pdf_metadata", return_value=fake_pm),
+            patch("app.api_fulltext_resolver.ocr_page", new=mock_ocr),
+        ):
             info = enrich_from_local_pdf(rec, pdf_path, enable_ocr=True, max_ocr_pages=1)
+        mock_ocr.assert_called_once()
         assert info["ocr_pages"] == [1]
         assert rec["ocr_pages"] == [1]
         assert rec["authors"][0]["email"] == "jane.doe@hospital.org"

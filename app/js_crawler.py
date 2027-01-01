@@ -17,6 +17,7 @@ import csv
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import re
 import sys
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -28,6 +29,21 @@ from app.firebase_store import store
 from app.js_api_discovery import extract_records_from_json_payload, fetch_public_journal_api_fallback
 from app.js_article_discovery import discover_article_links_dom, discover_listing_links_dom
 from app.js_browser_engine import DEFAULT_JS_USER_AGENT, JsBrowserEngine
+
+_NON_RESEARCH_TITLE_RE = re.compile(
+    r"(?i)(?:^articles\s+about\b|emergency\s+numbers|suicide\s+hotlines|crisis\s+lines|"
+    r"licensing\s*&\s*regulation|mutual\s+recognition\s+agreements|worldwide\s+list|"
+    r"\bglossary\b|find\s+a\s+therapist)"
+)
+
+
+def _is_non_research_js_page(rec: dict[str, Any]) -> bool:
+    """Return True for unauthored directory, emergency, or generic guide pages."""
+    if rec.get("pdf_verified") or rec.get("authors"):
+        return False
+    title = (rec.get("title") or "").strip()
+    url = (rec.get("article_url") or "").strip()
+    return bool(_NON_RESEARCH_TITLE_RE.search(title) or _NON_RESEARCH_TITLE_RE.search(url.replace("-", " ")))
 from app.js_metadata_extractor import extract_js_article_metadata
 from app.js_pagination_handler import PaginationState, discover_pagination_urls_dom
 from app.js_pdf_handler import JsPdfHandler, discover_pdf_links_dom
@@ -246,19 +262,34 @@ class JsRenderedCrawler:
                 diagnostics["errors"].append({"phase": "public_search_api", "url": api_url, "error": f"{type(exc).__name__}: {str(exc)[:150]}"})
 
         if api_search_records:
-            diagnostics["articles_discovered"] = len(api_search_records)
-            results: list[dict[str, Any]] = []
-            for rec in api_search_records[:max_articles]:
-                rec["keyword"] = kw_clean
-                rec["platform"] = "javascript"
-                rec["extraction_mode"] = "PUBLIC_JSON_API"
-                results.append(rec)
-                if persist_to_firestore:
-                    self._persist_record(rec, None, kw_clean, diagnostics)
-            diagnostics["valid_titles"] = sum(1 for r in results if r.get("title"))
-            diagnostics["valid_authors"] = sum(len(r.get("authors") or []) for r in results)
-            det = {"classification": "PUBLIC_API_AVAILABLE", "reason": "Verified public JSON search API returned keyword matches", "frameworks": [profile.architecture], "requires_browser": False}
-            return self._build_response(start_url, base_origin, profile, det, "keyword_search", diagnostics, results)
+            # Scope platform-wide APIs (e.g. Scholastica /api/v1/articles?search=) strictly to this journal host
+            # so two different journals on the same platform never pollute each other with identical records.
+            start_host = (parsed_start.netloc or "").lower().removeprefix("www.")
+            scoped_records = [
+                r for r in api_search_records
+                if (urlparse(r.get("article_url") or "").netloc or "").lower().removeprefix("www.") == start_host
+            ]
+            filtered_out = len(api_search_records) - len(scoped_records)
+            diagnostics["platform_wide_filtered_out"] = filtered_out
+            if scoped_records:
+                diagnostics["articles_discovered"] = len(scoped_records)
+                results: list[dict[str, Any]] = []
+                for rec in scoped_records[:max_articles]:
+                    rec["keyword"] = kw_clean
+                    rec["platform"] = "javascript"
+                    rec["extraction_mode"] = "SCHOLASTICA_PUBLIC_API" if "scholastica" in profile.profile_id else "PUBLIC_JSON_API"
+                    results.append(rec)
+                    if persist_to_firestore:
+                        self._persist_record(rec, None, kw_clean, diagnostics)
+                diagnostics["valid_titles"] = sum(1 for r in results if r.get("title"))
+                diagnostics["valid_authors"] = sum(len(r.get("authors") or []) for r in results)
+                det = {
+                    "classification": "PUBLIC_API_AVAILABLE",
+                    "reason": f"Journal-scoped public JSON search API returned {len(scoped_records)} matches ({filtered_out} cross-journal records filtered)",
+                    "frameworks": [profile.architecture],
+                    "requires_browser": False,
+                }
+                return self._build_response(start_url, base_origin, profile, det, "keyword_search", diagnostics, results)
 
         if kw_clean and profile.search_url_template:
             tpl = profile.search_url_template.replace("{keyword}", quote(kw_clean))
@@ -397,7 +428,7 @@ class JsRenderedCrawler:
         if len(results) < max_articles:
             pag_state = PaginationState(max_pages=max_pages)
             pag_state.mark_visited(final_url)
-            article_urls = discover_article_links_dom(rendered_html, final_url, profile)
+            article_urls = discover_article_links_dom(rendered_html, final_url, profile, keyword=kw_clean)
             listing_queue = discover_listing_links_dom(rendered_html, final_url, profile)
             listing_queue.extend(discover_pagination_urls_dom(rendered_html, final_url))
 
@@ -429,7 +460,7 @@ class JsRenderedCrawler:
                     except Exception as exc:
                         diagnostics["errors"].append({"phase": "listing_fetch", "url": nxt, "error": f"{type(exc).__name__}: {str(exc)[:150]}"})
                         continue
-                article_urls.extend(discover_article_links_dom(l_html, l_url, profile))
+                article_urls.extend(discover_article_links_dom(l_html, l_url, profile, keyword=kw_clean))
                 for p_url in discover_pagination_urls_dom(l_html, l_url):
                     if pag_state.can_visit(p_url) and p_url not in listing_queue:
                         listing_queue.append(p_url)
@@ -474,7 +505,7 @@ class JsRenderedCrawler:
                     diagnostics["pdf_candidates_found"] += len(pdf_cands)
                     pdf_info: dict[str, Any] | None = None
                     pdf_meta: dict[str, Any] | None = None
-                    if download_pdfs and pdf_cands:
+                    if download_pdfs and pdf_cands and diagnostics["pdf_downloaded"] < max_articles:
                         pdf_info = await self.pdf_handler.download_and_extract(
                             self.client,
                             pdf_cands[0],
@@ -497,12 +528,31 @@ class JsRenderedCrawler:
                         pdf_meta=pdf_meta,
                         extra_selectors=profile.extra_selectors or None,
                     )
+                    # Reject site/brand pseudo-authors (e.g. "TherapyRoute" on therapyroute.com).
+                    host_stem = (urlparse(a_final).netloc or "").lower().removeprefix("www.").split(".", 1)[0]
+                    if host_stem and rec.get("authors"):
+                        filtered_auths = [
+                            au for au in rec["authors"]
+                            if (au.get("name") or "").strip().lower().replace(" ", "") != host_stem
+                        ]
+                        if len(filtered_auths) != len(rec["authors"]):
+                            rec["authors"] = filtered_auths
+                            # Also clear any email that was only attached to the stripped brand pseudo-author.
+                            kept_emails = {a.get("email") for a in filtered_auths if a.get("email")}
+                            rec["unassigned_emails"] = list(dict.fromkeys(
+                                list(rec.get("unassigned_emails") or []) + [e for e in (rec.get("emails") or []) if e not in kept_emails]
+                            ))
                     if not rec.get("pdf_url") and pdf_cands:
                         rec["pdf_url"] = pdf_cands[0]
                     rec["pdf_verified"] = bool(pdf_info and pdf_info.get("pdf_signature_valid") and pdf_info.get("pdf_structure_valid", True))
+                    rec["pdf_downloaded"] = bool(rec["pdf_verified"])
                     rec["keyword"] = kw_clean
                     rec["platform"] = "javascript"
-                    rec["extraction_mode"] = "PLAYWRIGHT_DOM" if use_browser else "STATIC_HTTP_HTML"
+                    rec["extraction_mode"] = "DIRECT_PDF" if rec["pdf_verified"] else ("PLAYWRIGHT_DOM" if use_browser else "STATIC_HTTP_HTML")
+
+                    if _is_non_research_js_page(rec):
+                        diagnostics["skipped_non_research"] = diagnostics.get("skipped_non_research", 0) + 1
+                        continue
 
                     if kw_low and query_mode != "keyword_search":
                         hay = f"{rec.get('title') or ''} {rec.get('abstract') or ''}".casefold()

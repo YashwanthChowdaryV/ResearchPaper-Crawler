@@ -296,6 +296,8 @@ class MedicalRepositoryCrawler:
                     "repositories": rec.get("repositories") or [rec.get("repository_id")],
                     "source_strategy": rec.get("source_strategy"),
                     "title": rec.get("title"),
+                    "title_source": rec.get("title_source") or (rec.get("field_sources") or {}).get("title"),
+                    "author_source": rec.get("author_source") or (rec.get("field_sources") or {}).get("authors"),
                     "doi": rec.get("doi"),
                     "keyword": keyword,
                     "abstract": rec.get("abstract"),

@@ -1,0 +1,47 @@
+{
+  "PATTERN_1_OJS": {
+    "available": 719,
+    "sampled": 6,
+    "TEXT_BASED": 6,
+    "IMAGE_BASED": 0,
+    "MIXED": 0,
+    "CORRUPT": 0,
+    "EMPTY_PAGE_TREE": 0
+  },
+  "PATTERN_4_MEDICAL_REPOSITORY": {
+    "available": 30,
+    "sampled": 10,
+    "TEXT_BASED": 8,
+    "IMAGE_BASED": 0,
+    "MIXED": 2,
+    "CORRUPT": 0,
+    "EMPTY_PAGE_TREE": 0
+  },
+  "PATTERN_5_API_INDEX": {
+    "available": 10,
+    "sampled": 10,
+    "TEXT_BASED": 9,
+    "IMAGE_BASED": 0,
+    "MIXED": 1,
+    "CORRUPT": 0,
+    "EMPTY_PAGE_TREE": 0
+  },
+  "PATTERN_6_JAVASCRIPT": {
+    "available": 21,
+    "sampled": 10,
+    "TEXT_BASED": 10,
+    "IMAGE_BASED": 0,
+    "MIXED": 0,
+    "CORRUPT": 0,
+    "EMPTY_PAGE_TREE": 0
+  },
+  "PATTERN_3_CUSTOM_ARCHIVE": {
+    "available": 1076,
+    "sampled": 10,
+    "TEXT_BASED": 10,
+    "IMAGE_BASED": 0,
+    "MIXED": 0,
+    "CORRUPT": 0,
+    "EMPTY_PAGE_TREE": 0
+  }
+}

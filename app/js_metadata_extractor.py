@@ -36,26 +36,47 @@ def extract_js_article_metadata(
     journal_domain = urlparse(article_url or "").netloc.lower().lstrip("www.") or None
 
     html_title = hm.get("title")
-    pdf_title = pm.get("title")
+    raw_pdf_title = pm.get("title")
+    pdf_title = raw_pdf_title
     # Guard against truncated PDF fragments (e.g. "and Outcomes Research") beating a full HTML citation_title.
     if html_title and not is_bad_title(html_title) and pdf_title:
         if len(pdf_title.split()) <= 4 and len(html_title.split()) >= 6:
             pdf_title = None
         elif pdf_title[:1].islower():
             pdf_title = None
+    pm_sources = pm.get("metadata_sources") or {}
+    pdf_title_src = pm_sources.get("title") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
+    pdf_author_src = pm_sources.get("authors") or ("PDF_OCR" if pm.get("ocr_pages") else "PDF_LAYOUT")
     title, title_source, _ = select_best_title(
         html_title=html_title if (html_title and not is_bad_title(html_title)) else None,
         html_source=hm.get("title_source") or "JS_HTML_METADATA",
         pdf_title=pdf_title if (pdf_title and not is_bad_title(pdf_title)) else None,
-        pdf_source=(pm.get("metadata_sources") or {}).get("title") or "PDF_LAYOUT",
+        pdf_source=pdf_title_src,
     )
 
     html_authors = list(hm.get("authors") or [])
     pdf_authors = list(pm.get("authors") or [])
     chosen_authors = html_authors or pdf_authors
     author_source = (hm.get("author_source") or "JS_HTML_METADATA") if html_authors else (
-        ((pm.get("metadata_sources") or {}).get("authors") or "PDF_LAYOUT") if pdf_authors else None
+        pdf_author_src if pdf_authors else None
     )
+
+    pdf_verification: dict[str, Any] | None = None
+    if pm:
+        import re as _re
+
+        title_match: bool | None = None
+        if html_title and raw_pdf_title:
+            th = set(_re.findall(r"[a-z0-9]{3,}", html_title.lower()))
+            tp = set(_re.findall(r"[a-z0-9]{3,}", raw_pdf_title.lower()))
+            title_match = bool(th and tp and (len(th & tp) / max(1, min(len(th), len(tp)))) >= 0.6)
+        pdf_verification = {
+            "pdf_type": pm.get("pdf_type") or "UNKNOWN",
+            "ocr_pages": list(pm.get("ocr_pages") or []),
+            "pdf_title_source": pdf_title_src if raw_pdf_title else None,
+            "pdf_author_source": pdf_author_src if pdf_authors else None,
+            "pdf_title_matches_html": title_match,
+        }
 
     # Collect published email evidence from rendered HTML + PDF, rejecting editorial inboxes.
     raw_emails: list[str] = []
@@ -114,4 +135,5 @@ def extract_js_article_metadata(
         "doi": hm.get("doi") or pm.get("doi"),
         "pdf_url": hm.get("pdf_url") or pm.get("pdf_url"),
         "abstract": hm.get("abstract") or None,
+        "pdf_verification": pdf_verification,
     }
